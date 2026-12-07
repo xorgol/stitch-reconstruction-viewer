@@ -143,6 +143,12 @@
     [255, 240, 141, 'Cream Yellow'], [255, 200, 200, 'Applique']
   ]);
 
+  const BUNDLED_ATTRIBUTION = Object.freeze({
+    credit: 'Chicago History Museum, Historical Florals pack, digitized by Sewstine',
+    url: 'https://www.chicagohistory.org/historical-florals/',
+    terms: 'Personal, noncommercial use only (commercial use strictly prohibited).'
+  });
+
   const BUNDLED_DESIGNS = Object.freeze([
     {
       id: 'flower-spray-1',
@@ -643,7 +649,9 @@
         file: fileName,
         format: parsedFile.format,
         reading: readingMode,
-        credit: parsedFile.credit || null
+        credit: parsedFile.credit || null,
+        ...(parsedFile.creditUrl ? { url: parsedFile.creditUrl } : {}),
+        ...(parsedFile.terms ? { terms: parsedFile.terms } : {})
       },
       fabric: {
         width: Math.ceil(xMax - xMin + FABRIC_MARGIN_MM),
@@ -2087,7 +2095,9 @@
       const parsed = parseEmbroideryFile(design.file, bytes.buffer);
       parsed.threads = design.colours.map(([color, name]) => ({ color, name }));
       parsed.title = design.label;
-      parsed.credit = 'Chicago History Museum, Historical Florals pack, digitized by Sewstine';
+      parsed.credit = BUNDLED_ATTRIBUTION.credit;
+      parsed.creditUrl = BUNDLED_ATTRIBUTION.url;
+      parsed.terms = BUNDLED_ATTRIBUTION.terms;
 
       appState.parsedSource = parsed;
       appState.parsedFileName = design.orig;
@@ -2100,13 +2110,13 @@
       creditEl.textContent = '';
       creditEl.append('Real data: one of five designs in the Chicago History Museum’s free ');
       const link = document.createElement('a');
-      link.href = 'https://www.chicagohistory.org/historical-florals/';
+      link.href = BUNDLED_ATTRIBUTION.url;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = 'Historical Florals';
       creditEl.append(
         link,
-        ' pack, digitized by Sewstine from an 18th-century robe à la française. Stitch geometry from DST, colours from PES. Noncommercial use only.'
+        ' pack, digitized by Sewstine from an 18th-century robe à la française. Stitch geometry from DST, colours from PES. Personal, noncommercial use only.'
       );
     } catch (err) {
       if (requestToken !== appState.activeLoadToken) {

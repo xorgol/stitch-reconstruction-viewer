@@ -15,7 +15,11 @@ The five designs in `designs/` come from the Chicago History Museum's free
 [Historical Florals](https://www.chicagohistory.org/historical-florals/) pack:
 embroidery from an 18th-century robe à la française in the museum's collection,
 digitized by Sewstine. Stitch geometry is from the DST files (stored base64-encoded),
-colours from the PES files. **These designs are for noncommercial use only**, per the museum's terms.
+colours from the PES files. **These designs are for personal, noncommercial use only**,
+per the museum's terms (commercial use is strictly prohibited; noncommercial copying,
+modification, distribution, and display are permitted without permission). Any code
+license for the viewer does not extend to `designs/` or the bundled colour tables
+derived from the pack.
 
 The "flower sprig" sample is invented, for illustration only.
 
