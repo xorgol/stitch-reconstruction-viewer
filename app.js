@@ -1558,7 +1558,7 @@
 
   function updateHeaderAndMetadata(graph) {
     $('#title').textContent = graph.title || 'Untitled reconstruction';
-    $('#sub').textContent = (graph.subtitle ? `${graph.subtitle} · ` : '') + 'Drag to orbit · Scroll to zoom · Click a stitch';
+    $('#sub').textContent = (graph.subtitle ? `${graph.subtitle} · ` : '') + 'Drag to orbit · Scroll or pinch to zoom · Tap or click a stitch';
     $('#tl').max = appState.flatStitches.length;
 
     const jsonString = JSON.stringify(graph);
@@ -1619,43 +1619,62 @@
 
       const bar = document.createElement('div');
       bar.className = 'certainty-bar';
+      bar.setAttribute('role', 'img');
+      const summaryParts = [];
 
       for (const key in CERTAINTY_META) {
         if (key === Certainty.UNREVIEWED && !counts[key]) {
           continue;
         }
 
+        const count = counts[key] || 0;
+        summaryParts.push(`${count} ${CERTAINTY_META[key].label.toLowerCase()}`);
+
         const row = document.createElement('div');
         row.className = 'certainty-row';
         const swatch = document.createElement('span');
         swatch.className = 'swatch';
+        swatch.setAttribute('aria-hidden', 'true');
         swatch.style.background = CERTAINTY_META[key].color;
 
         const label = document.createElement('b');
         label.textContent = CERTAINTY_META[key].label;
 
         const countSpan = document.createElement('span');
-        countSpan.textContent = String(counts[key] || 0);
+        countSpan.textContent = String(count);
 
         row.append(swatch, label, countSpan);
         legendEl.append(row);
 
-        if (counts[key]) {
+        if (count) {
           const segment = document.createElement('i');
-          segment.style.cssText = `flex:${counts[key]};background:${CERTAINTY_META[key].color}`;
+          segment.style.cssText = `flex:${count};background:${CERTAINTY_META[key].color}`;
           bar.append(segment);
         }
       }
 
+      bar.setAttribute('aria-label', `Certainty breakdown: ${summaryParts.join(', ')}`);
       legendEl.append(bar);
       document.querySelectorAll('#steps button').forEach((btn, idx) => {
-        btn.classList.toggle('cur', idx === stepIndex);
+        const isCurrent = idx === stepIndex;
+        btn.classList.toggle('cur', isCurrent);
+        if (isCurrent) {
+          btn.setAttribute('aria-current', 'step');
+        } else {
+          btn.removeAttribute('aria-current');
+        }
       });
     }
 
     document.querySelectorAll('#ticks button').forEach((btn, idx) => {
-      btn.classList.toggle('cur', idx === stepIndex);
+      const isCurrent = idx === stepIndex;
+      btn.classList.toggle('cur', isCurrent);
       btn.classList.toggle('done', appState.progress >= starts[idx + 1]);
+      if (isCurrent) {
+        btn.setAttribute('aria-current', 'step');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
     });
   }
 
@@ -1671,6 +1690,7 @@
 
       const li = document.createElement('li');
       const stepBtn = document.createElement('button');
+      stepBtn.type = 'button';
 
       const numSpan = document.createElement('span');
       numSpan.className = 'step-num';
@@ -1693,8 +1713,10 @@
       listEl.append(li);
 
       const tickBtn = document.createElement('button');
-      tickBtn.style.flex = String(Math.max(1, stitchCount));
+      tickBtn.type = 'button';
+      tickBtn.style.flexGrow = String(Math.max(1, stitchCount));
       tickBtn.title = `${idx + 1}. ${step.title || ''}`;
+      tickBtn.setAttribute('aria-label', `Jump to step ${idx + 1}: ${step.title || 'Step'} (${stitchCount} stitches)`);
       tickBtn.textContent = step.title || '';
       tickBtn.onclick = () => jumpToStep(idx);
       ticksEl.append(tickBtn);
@@ -1714,6 +1736,7 @@
       appState.progress = 0;
     }
     $('#playLabel').textContent = appState.playing ? 'Pause' : 'Play';
+    $('#play').setAttribute('aria-label', appState.playing ? 'Pause playback' : 'Play playback');
     $('#playIconPlay').hidden = appState.playing;
     $('#playIconPause').hidden = !appState.playing;
   }
@@ -1731,7 +1754,7 @@
 
     if (!appState.selectedItem) {
       bodyEl.className = 'selected-empty';
-      bodyEl.textContent = 'Click any stitch in the 3D view to inspect and annotate its record.';
+      bodyEl.textContent = 'Tap or click any stitch in the 3D view to inspect and annotate its record.';
       actionsEl.hidden = true;
       return;
     }
@@ -1774,8 +1797,10 @@
 
     EDITABLE_CERTAINTIES.forEach(certKey => {
       const btn = document.createElement('button');
+      btn.type = 'button';
       const sw = document.createElement('span');
       sw.className = 'swatch';
+      sw.setAttribute('aria-hidden', 'true');
       sw.style.background = CERTAINTY_META[certKey].color;
       btn.append(sw, CERTAINTY_META[certKey].label);
       btn.setAttribute('aria-pressed', String(sel.cert === certKey));
@@ -1790,6 +1815,7 @@
 
     EDITABLE_CERTAINTIES.forEach(certKey => {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.textContent = `${CERTAINTY_META[certKey].label} (step)`;
       btn.onclick = () => markCertainty(certKey, MarkScope.WHOLE_STEP);
       actionsEl.append(btn);
@@ -1822,7 +1848,9 @@
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
+  const activePointers = new Set();
   let pointerDownCoords = null;
+  let wasMultiTouchGesture = false;
 
   function pickStitchAtClientPoint(clientX, clientY) {
     if (!appState.sceneGroup) {
@@ -1861,17 +1889,38 @@
   }
 
   renderer.domElement.addEventListener('pointerdown', e => {
+    activePointers.add(e.pointerId);
+    if (activePointers.size > 1) {
+      wasMultiTouchGesture = true;
+      pointerDownCoords = null;
+      return;
+    }
+    wasMultiTouchGesture = false;
     pointerDownCoords = [e.clientX, e.clientY];
   });
 
   renderer.domElement.addEventListener('pointerup', e => {
-    if (!pointerDownCoords) {
+    activePointers.delete(e.pointerId);
+    if (wasMultiTouchGesture || !pointerDownCoords) {
+      if (activePointers.size === 0) {
+        wasMultiTouchGesture = false;
+      }
+      pointerDownCoords = null;
       return;
     }
+
     const moved = Math.hypot(e.clientX - pointerDownCoords[0], e.clientY - pointerDownCoords[1]);
     pointerDownCoords = null;
     if (moved <= POINTER_CLICK_THRESHOLD_PX) {
       pickStitchAtClientPoint(e.clientX, e.clientY);
+    }
+  });
+
+  renderer.domElement.addEventListener('pointercancel', e => {
+    activePointers.delete(e.pointerId);
+    pointerDownCoords = null;
+    if (activePointers.size === 0) {
+      wasMultiTouchGesture = false;
     }
   });
 
@@ -2080,7 +2129,7 @@
     const toggleBtn = $('#themeToggle');
     const isLight = mode === ThemeMode.LIGHT;
     toggleBtn.textContent = isLight ? 'Dark UI' : 'Light UI';
-    toggleBtn.setAttribute('aria-pressed', String(isLight));
+    toggleBtn.setAttribute('aria-label', isLight ? 'Switch to dark interface' : 'Switch to light interface');
     try {
       localStorage.setItem(THEME_STORAGE_KEY, mode);
     } catch {
@@ -2126,11 +2175,18 @@
         return;
       }
 
-      appState.cameraAnimation = {
-        from: camera.position.clone(),
-        to: new THREE.Vector3(...presetOffset).add(controls.target),
-        t: 0
-      };
+      const targetPos = new THREE.Vector3(...presetOffset).add(controls.target);
+      const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefersReducedMotion) {
+        appState.cameraAnimation = null;
+        camera.position.copy(targetPos);
+      } else {
+        appState.cameraAnimation = {
+          from: camera.position.clone(),
+          to: targetPos,
+          t: 0
+        };
+      }
 
       if (view === CameraView.BACK && !appState.options.showBackTravels) {
         appState.options.showBackTravels = true;
@@ -2203,26 +2259,31 @@
   };
 
   document.addEventListener('keydown', e => {
-    if (/TEXTAREA/.test(e.target.tagName)) {
-      return;
-    }
-    if (/INPUT|SELECT|BUTTON/.test(e.target.tagName) && e.target.type !== 'range' && e.code === 'Space') {
+    const target = e.target;
+    if (!target) {
       return;
     }
 
     if (e.code === 'Space') {
+      if (target.closest('textarea, input:not([type="range"]), select, button, summary, a')) {
+        return;
+      }
       e.preventDefault();
       setPlaying(!appState.playing);
       return;
     }
 
-    if (e.key === 'ArrowRight' && e.target.type !== 'range') {
+    if (target.closest('textarea, input, select')) {
+      return;
+    }
+
+    if (e.key === 'ArrowRight') {
       e.preventDefault();
       (e.shiftKey ? $('#nextS') : $('#next')).click();
       return;
     }
 
-    if (e.key === 'ArrowLeft' && e.target.type !== 'range') {
+    if (e.key === 'ArrowLeft') {
       e.preventDefault();
       (e.shiftKey ? $('#prevS') : $('#prev')).click();
     }

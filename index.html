@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Stitch Reconstruction Viewer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#inspector">Skip to inspection panel</a>
+
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
@@ -34,61 +36,61 @@
           <polyline points="17 8 12 3 7 8" />
           <line x1="12" y1="3" x2="12" y2="15" />
         </svg>
-        Open file
-        <input type="file" id="topFile" accept=".dst,.exp,.pes,.pec,.json">
+        <span>Open file</span>
+        <input type="file" id="topFile" accept=".dst,.exp,.pes,.pec,.json" aria-label="Open embroidery or stitch-graph JSON file">
       </label>
 
-      <button class="btn" id="rot" disabled title="Rotate imported machine design 90° clockwise">
+      <button class="btn" id="rot" type="button" disabled title="Rotate imported machine design 90° clockwise">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="23 4 23 10 17 10" />
           <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
         </svg>
-        Rotate 90°
+        <span>Rotate 90°</span>
       </button>
 
-      <button class="btn" id="themeToggle" aria-pressed="false" title="Toggle light or dark interface">Light UI</button>
+      <button class="btn" id="themeToggle" type="button" aria-label="Switch to light interface">Light UI</button>
     </div>
   </header>
 
   <main class="workspace">
-    <section class="stage-pane" aria-label="3D Embroidery Stage">
-      <div id="stage">
+    <section class="stage-pane" aria-label="3D Embroidery Stage and Playback">
+      <div id="stage" role="region" aria-label="3D embroidery canvas">
         <div class="stage-loading" id="load">Initializing 3D renderer…</div>
 
         <div class="stage-overlay-top">
           <div class="stage-title-badge">
             <h2 id="title">Stitch Reconstruction Viewer</h2>
-            <p id="sub">Drag to orbit · Scroll to zoom · Click a stitch</p>
+            <p id="sub">Drag to orbit · Scroll or pinch to zoom · Tap a stitch</p>
           </div>
 
-          <div class="camera-group" role="group" aria-label="Camera presets">
-            <button data-v="front" aria-pressed="true">Front</button>
-            <button data-v="back" aria-pressed="false">Back</button>
-            <button data-v="top" aria-pressed="false">Top</button>
-            <button data-v="reset" title="Reset camera framing">Reset</button>
+          <div class="camera-group" role="group" aria-label="Camera angle presets">
+            <button type="button" data-v="front" aria-pressed="true">Front</button>
+            <button type="button" data-v="back" aria-pressed="false">Back</button>
+            <button type="button" data-v="top" aria-pressed="false">Top</button>
+            <button type="button" data-v="reset" title="Reset camera framing">Reset</button>
           </div>
         </div>
       </div>
 
       <div class="transport">
-        <div class="step-ticks" id="ticks" aria-label="Steps timeline"></div>
-        <input id="tl" class="timeline-slider" type="range" min="0" max="1" step="0.01" value="0" aria-label="Stitch timeline">
+        <div class="step-ticks" id="ticks" role="group" aria-label="Step progress segments"></div>
+        <input id="tl" class="timeline-slider" type="range" min="0" max="1" step="0.01" value="0" aria-label="Stitch timeline scrubber">
 
         <div class="transport-row">
-          <button class="transport-btn" id="prevS" title="Previous step (Shift+←)" aria-label="Previous step">
+          <button type="button" class="transport-btn" id="prevS" title="Previous step (Shift+Left Arrow)" aria-label="Previous step" aria-keyshortcuts="Shift+ArrowLeft">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="19 20 9 12 19 4 19 20" />
               <line x1="5" y1="19" x2="5" y2="5" />
             </svg>
           </button>
 
-          <button class="transport-btn" id="prev" title="Previous stitch (←)" aria-label="Previous stitch">
+          <button type="button" class="transport-btn" id="prev" title="Previous stitch (Left Arrow)" aria-label="Previous stitch" aria-keyshortcuts="ArrowLeft">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="15 18 9 12 15 6" />
             </svg>
           </button>
 
-          <button class="transport-btn play" id="play" title="Play or pause (Space)">
+          <button type="button" class="transport-btn play" id="play" title="Play or pause (Space)" aria-keyshortcuts="Space">
             <svg id="playIconPlay" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <polygon points="6 4 20 12 6 20 6 4" />
             </svg>
@@ -99,25 +101,25 @@
             <span id="playLabel">Play</span>
           </button>
 
-          <button class="transport-btn" id="next" title="Next stitch (→)" aria-label="Next stitch">
+          <button type="button" class="transport-btn" id="next" title="Next stitch (Right Arrow)" aria-label="Next stitch" aria-keyshortcuts="ArrowRight">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="9 18 15 12 9 6" />
             </svg>
           </button>
 
-          <button class="transport-btn" id="nextS" title="Next step (Shift+→)" aria-label="Next step">
+          <button type="button" class="transport-btn" id="nextS" title="Next step (Shift+Right Arrow)" aria-label="Next step" aria-keyshortcuts="Shift+ArrowRight">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="5 4 15 12 5 20 5 4" />
               <line x1="19" y1="5" x2="19" y2="19" />
             </svg>
           </button>
 
-          <span class="stitch-counter" id="count">Stitch 0 / 0</span>
+          <span class="stitch-counter" id="count" aria-live="off">Stitch 0 / 0</span>
         </div>
 
         <div class="transport-options">
-          <label>
-            Speed
+          <label for="speed" class="speed-control">
+            <span>Speed</span>
             <select id="speed">
               <option value="0.5">0.5 st/s</option>
               <option value="1">1 st/s</option>
@@ -129,19 +131,19 @@
               <option value="400">400 st/s</option>
             </select>
           </label>
-          <label><input type="checkbox" id="focus" checked> Focus current step</label>
-          <label><input type="checkbox" id="certMode"> Colour by certainty</label>
-          <label><input type="checkbox" id="xray"> Translucent ground</label>
-          <label><input type="checkbox" id="backOn" checked> Back travels</label>
+          <label><input type="checkbox" id="focus" checked> <span>Focus current step</span></label>
+          <label><input type="checkbox" id="certMode"> <span>Colour by certainty</span></label>
+          <label><input type="checkbox" id="xray"> <span>Translucent ground</span></label>
+          <label><input type="checkbox" id="backOn" checked> <span>Back travels</span></label>
         </div>
       </div>
     </section>
 
-    <aside class="inspector" aria-label="Inspection &amp; annotation panel">
-      <section class="card">
-        <p class="card-label">File &amp; reading mode</p>
+    <aside id="inspector" class="inspector" tabindex="-1" aria-label="Inspection and annotation panel">
+      <section class="card" aria-labelledby="fileSectionHeading">
+        <h2 class="card-label" id="fileSectionHeading">File &amp; reading mode</h2>
         <label class="dropzone" id="dropBox">
-          <input type="file" id="embFile" accept=".dst,.exp,.pes,.pec,.json">
+          <input type="file" id="embFile" accept=".dst,.exp,.pes,.pec,.json" aria-label="Choose or drop DST, EXP, PES, PEC, or JSON file">
           <strong>Choose or drop a file</strong>
           <span>DST, EXP, PES/PEC, or stitch-graph JSON</span>
         </label>
@@ -153,31 +155,31 @@
         <p class="credit-text" id="credit"></p>
       </section>
 
-      <section class="card">
-        <p class="card-label" id="stepK">Step</p>
-        <h2 class="step-title" id="stepT">—</h2>
+      <section class="card" aria-labelledby="stepK">
+        <h2 class="card-label" id="stepK">Step</h2>
+        <h3 class="step-title" id="stepT">—</h3>
         <p class="step-tech" id="stepTech"></p>
         <div class="thread-row">
-          <span class="swatch" id="stepSw"></span>
+          <span class="swatch" id="stepSw" aria-hidden="true"></span>
           <span id="stepThread"></span>
         </div>
         <p class="step-note" id="stepNote"></p>
         <p class="step-evidence" id="stepEv"></p>
       </section>
 
-      <section class="card">
-        <p class="card-label">Certainty in this step</p>
+      <section class="card" aria-labelledby="certaintyHeading">
+        <h2 class="card-label" id="certaintyHeading">Certainty in this step</h2>
         <div class="certainty-legend" id="legend"></div>
       </section>
 
-      <section class="card" id="sel">
-        <p class="card-label">Selected stitch</p>
-        <div id="selBody" class="selected-empty">Click any stitch in the 3D view to inspect and annotate its record.</div>
+      <section class="card" id="sel" aria-labelledby="selectedHeading">
+        <h2 class="card-label" id="selectedHeading">Selected stitch</h2>
+        <div id="selBody" class="selected-empty" aria-live="polite">Tap or click any stitch in the 3D view to inspect and annotate its record.</div>
         <div id="selAct" class="certainty-actions" hidden></div>
       </section>
 
-      <section class="card">
-        <p class="card-label">Working order</p>
+      <section class="card" aria-labelledby="workingOrderHeading">
+        <h2 class="card-label" id="workingOrderHeading">Working order</h2>
         <ol class="steps-list" id="steps"></ol>
       </section>
 
@@ -186,19 +188,19 @@
       <details class="card json-drawer">
         <summary>
           <span>Stitch-graph JSON</span>
-          <span style="font-size:12px;color:var(--ink-muted);font-weight:400">Import / Export</span>
+          <span class="drawer-hint">Import / Export</span>
         </summary>
         <textarea id="json" class="json-editor" spellcheck="false" aria-label="Stitch graph JSON"></textarea>
         <div class="json-actions">
-          <button class="btn btn-primary" id="loadJ">Load edits</button>
-          <button class="btn" id="copyJ">Copy</button>
-          <button class="btn" id="exportJ">Export .json</button>
+          <button type="button" class="btn btn-primary" id="loadJ">Load edits</button>
+          <button type="button" class="btn" id="copyJ">Copy</button>
+          <button type="button" class="btn" id="exportJ">Export .json</button>
           <label class="btn file-trigger">
-            Import .json
-            <input type="file" id="file" accept=".json,application/json">
+            <span>Import .json</span>
+            <input type="file" id="file" accept=".json,application/json" aria-label="Import stitch-graph JSON file">
           </label>
         </div>
-        <p class="json-help" id="msg">Coordinates are in mm on the ground fabric. Each stitch's <code>front</code> lists points from needle-up to needle-down; back travels are derived between consecutive stitches unless <code>"start": true</code>.</p>
+        <p class="json-help" id="msg" role="status">Coordinates are in mm on the ground fabric. Each stitch's <code>front</code> lists points from needle-up to needle-down; back travels are derived between consecutive stitches unless <code>"start": true</code>.</p>
       </details>
     </aside>
   </main>
