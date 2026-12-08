@@ -134,7 +134,15 @@
           </label>
           <label><input type="checkbox" id="focus" checked> <span>Focus current step</span></label>
           <label><input type="checkbox" id="certMode"> <span>Colour by certainty</span></label>
-          <label><input type="checkbox" id="xray"> <span>Translucent ground</span></label>
+          <label for="clothSelect" class="cloth-control">
+            <span>Cloth</span>
+            <select id="clothSelect" aria-label="Select ground cloth material"></select>
+          </label>
+          <label for="clothTransparency" class="cloth-alpha-control">
+            <span>Transparency</span>
+            <input type="range" id="clothTransparency" min="0" max="100" value="0" aria-label="Cloth transparency percentage">
+            <span class="cloth-alpha-val" id="clothTransparencyVal">0%</span>
+          </label>
           <label><input type="checkbox" id="backOn" checked> <span>Back travels</span></label>
         </div>
       </div>
@@ -154,6 +162,10 @@
         </label>
         <p class="status-line" id="impMsg" role="status"></p>
         <p class="credit-text" id="credit"></p>
+        <div class="tutorial-bridge-row">
+          <a class="btn btn-nav tutorial-bridge-link" href="./tutorial.html?lesson=chm-flower-spray-3-blossom">Practice CHM Blossom in Tutorial</a>
+          <a class="btn tutorial-bridge-link" href="./tutorial.html?lesson=chm-flower-spray-3">Full 32-Step Tutorial</a>
+        </div>
       </section>
 
       <section class="card" aria-labelledby="stepK">

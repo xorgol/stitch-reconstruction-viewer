@@ -6,6 +6,9 @@
 import * as THREE from 'three';
 import {
   CLARITY_COMPLETED_DIM_FACTOR,
+  CLOTH_CATALOG,
+  ClothPreset,
+  ClothWeavePattern,
   HoleKind,
   LINEN_TEXTURE_SIZE,
   LINEN_WEAVE_YARNS,
@@ -18,8 +21,16 @@ import {
 
 const BADGE_SIZE_PX = 128;
 const TRANSFER_TEXTURE_SIZE = 1024;
+const TWILL_WEFT_TINT_HEX = '#d4d8df';
+const TWILL_WEFT_BLEND = 0.56;
+const AIDA_STRANDS_PER_BLOCK = 4;
+const AIDA_PINHOLE_EDGE = 0.14;
+const ORGANZA_YARN_HALF_WIDTH = 0.31;
+const ORGANZA_PORE_ALPHA = 115;
+
 const holeBadgeCache = new Map();
 const threadTextureCache = new Map();
+const clothTextureCache = new Map();
 
 function hash1D(n) {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -239,19 +250,215 @@ export function getThreadTextureSet(materialType, maxAnisotropy = 4) {
   return set;
 }
 
+function evaluatePlainWeaveSample(u, v, yarns, baseR, baseG, baseB) {
+  const cellY = v * yarns;
+  const rowIdx = Math.floor(cellY);
+  const fy = cellY - rowIdx;
+
+  const cellX = u * yarns;
+  const colIdx = Math.floor(cellX);
+  const fx = cellX - colIdx;
+
+  const warpOnTop = (rowIdx + colIdx) % 2 === 0;
+  const warpCross = Math.sin(fx * Math.PI);
+  const weftCross = Math.sin(fy * Math.PI);
+
+  const warpOverArch = warpOnTop ? 0.62 + 0.38 * Math.sin(fy * Math.PI) : 0.22;
+  const weftOverArch = !warpOnTop ? 0.62 + 0.38 * Math.sin(fx * Math.PI) : 0.22;
+
+  const warpH = Math.pow(Math.max(0, warpCross), 0.55) * warpOverArch;
+  const weftH = Math.pow(Math.max(0, weftCross), 0.55) * weftOverArch;
+  const yarnGrain = 0.88 + 0.22 * periodicSmoothNoise(u, v, yarns * 3, yarns * 3);
+  const slubTint = 0.94 + 0.12 * hash1D(warpOnTop ? colIdx : rowIdx + 97);
+
+  const h = Math.max(warpH, weftH) * yarnGrain;
+  const shade = (0.76 + 0.28 * h) * slubTint;
+  return {
+    height: h,
+    r: Math.min(255, Math.round(baseR * shade)),
+    g: Math.min(255, Math.round(baseG * shade)),
+    b: Math.min(255, Math.round(baseB * shade)),
+    a: 255
+  };
+}
+
+function evaluateTwillWeaveSample(u, v, yarns, baseR, baseG, baseB, weftR, weftG, weftB) {
+  const cellY = v * yarns;
+  const rowIdx = Math.floor(cellY);
+  const fy = cellY - rowIdx;
+
+  const cellX = u * yarns;
+  const colIdx = Math.floor(cellX);
+  const fx = cellX - colIdx;
+
+  const warpOnTop = ((colIdx + rowIdx) % 4) < 2;
+  const warpCross = Math.sin(fx * Math.PI);
+  const weftCross = Math.sin(fy * Math.PI);
+
+  const warpH = Math.pow(Math.max(0, warpCross), 0.55) * (warpOnTop ? 0.86 : 0.24);
+  const weftH = Math.pow(Math.max(0, weftCross), 0.55) * (!warpOnTop ? 0.86 : 0.24);
+  const h = Math.max(warpH, weftH) * (0.9 + 0.18 * periodicSmoothNoise(u, v, yarns * 2, yarns * 2));
+
+  const shade = 0.72 + 0.34 * h;
+  const useWeft = !warpOnTop && weftH >= warpH;
+  const srcR = useWeft ? baseR * (1 - TWILL_WEFT_BLEND) + weftR * TWILL_WEFT_BLEND : baseR;
+  const srcG = useWeft ? baseG * (1 - TWILL_WEFT_BLEND) + weftG * TWILL_WEFT_BLEND : baseG;
+  const srcB = useWeft ? baseB * (1 - TWILL_WEFT_BLEND) + weftB * TWILL_WEFT_BLEND : baseB;
+
+  return {
+    height: h,
+    r: Math.min(255, Math.round(srcR * shade)),
+    g: Math.min(255, Math.round(srcG * shade)),
+    b: Math.min(255, Math.round(srcB * shade)),
+    a: 255
+  };
+}
+
+function evaluateSatinWeaveSample(u, v, yarns, baseR, baseG, baseB) {
+  const cellY = v * yarns;
+  const rowIdx = Math.floor(cellY);
+  const fy = cellY - rowIdx;
+
+  const cellX = u * yarns;
+  const colIdx = Math.floor(cellX);
+  const fx = cellX - colIdx;
+
+  // 5-harness satin: long smooth warp floats broken only once every 5 crossings.
+  const warpOnTop = (colIdx + rowIdx * 2) % 5 !== 0;
+  const warpCross = Math.sin(fx * Math.PI);
+  const weftCross = Math.sin(fy * Math.PI);
+
+  const warpH = Math.pow(Math.max(0, warpCross), 0.45) * (warpOnTop ? 0.92 : 0.34);
+  const weftH = Math.pow(Math.max(0, weftCross), 0.45) * (!warpOnTop ? 0.84 : 0.3);
+  const lusterGrain = 0.94 + 0.1 * periodicSmoothNoise(u, v, yarns, yarns * 4);
+  const h = Math.max(warpH, weftH) * lusterGrain;
+
+  const shade = 0.88 + 0.15 * h;
+  return {
+    height: h,
+    r: Math.min(255, Math.round(baseR * shade)),
+    g: Math.min(255, Math.round(baseG * shade)),
+    b: Math.min(255, Math.round(baseB * shade)),
+    a: 255
+  };
+}
+
+function evaluateAidaWeaveSample(u, v, yarns, baseR, baseG, baseB) {
+  const blocks = Math.max(2, Math.round(yarns / AIDA_STRANDS_PER_BLOCK));
+  const blockX = u * blocks;
+  const blockY = v * blocks;
+  const bxIdx = Math.floor(blockX);
+  const byIdx = Math.floor(blockY);
+  const bxFrac = blockX - bxIdx;
+  const byFrac = blockY - byIdx;
+
+  const inCornerHole =
+    (bxFrac < AIDA_PINHOLE_EDGE || bxFrac > 1 - AIDA_PINHOLE_EDGE) &&
+    (byFrac < AIDA_PINHOLE_EDGE || byFrac > 1 - AIDA_PINHOLE_EDGE);
+
+  const subX = (bxFrac * AIDA_STRANDS_PER_BLOCK) % 1;
+  const subY = (byFrac * AIDA_STRANDS_PER_BLOCK) % 1;
+  const warpOnTop = (bxIdx + byIdx) % 2 === 0;
+
+  let h = 0.08;
+  let shade = 0.36;
+  if (!inCornerHole) {
+    const warpRib = Math.pow(Math.max(0, Math.sin(subX * Math.PI)), 0.55);
+    const weftRib = Math.pow(Math.max(0, Math.sin(subY * Math.PI)), 0.55);
+    const arch = warpOnTop ? warpRib * (0.68 + 0.32 * Math.sin(byFrac * Math.PI)) : weftRib * (0.68 + 0.32 * Math.sin(bxFrac * Math.PI));
+    h = arch * (0.9 + 0.14 * periodicSmoothNoise(u, v, yarns * 2, yarns * 2));
+    shade = 0.72 + 0.32 * h;
+  }
+
+  return {
+    height: h,
+    r: Math.min(255, Math.round(baseR * shade)),
+    g: Math.min(255, Math.round(baseG * shade)),
+    b: Math.min(255, Math.round(baseB * shade)),
+    a: 255
+  };
+}
+
+function evaluateVelvetWeaveSample(u, v, yarns, baseR, baseG, baseB) {
+  const pileCoarse = periodicSmoothNoise(u, v, yarns, yarns);
+  const pileFine = periodicSmoothNoise(u, v, yarns * 3, yarns * 3);
+  const directionalNap = periodicSmoothNoise(u, v, Math.round(yarns * 0.5), yarns * 2);
+
+  const h = 0.45 * pileCoarse + 0.35 * pileFine + 0.2 * directionalNap;
+  const shade = 0.62 + 0.46 * h;
+
+  return {
+    height: h,
+    r: Math.min(255, Math.round(baseR * shade)),
+    g: Math.min(255, Math.round(baseG * shade)),
+    b: Math.min(255, Math.round(baseB * shade)),
+    a: 255
+  };
+}
+
+function evaluateOrganzaWeaveSample(u, v, yarns, baseR, baseG, baseB) {
+  const cellY = v * yarns;
+  const rowIdx = Math.floor(cellY);
+  const fy = cellY - rowIdx;
+
+  const cellX = u * yarns;
+  const colIdx = Math.floor(cellX);
+  const fx = cellX - colIdx;
+
+  const warpDist = Math.abs(fx - 0.5);
+  const weftDist = Math.abs(fy - 0.5);
+  const onWarp = warpDist <= ORGANZA_YARN_HALF_WIDTH;
+  const onWeft = weftDist <= ORGANZA_YARN_HALF_WIDTH;
+  const warpOnTop = (rowIdx + colIdx) % 2 === 0;
+
+  let h = 0.05;
+  let shade = 0.78;
+  let alpha = ORGANZA_PORE_ALPHA;
+
+  if (onWarp || onWeft) {
+    const warpProfile = onWarp ? Math.cos((warpDist / ORGANZA_YARN_HALF_WIDTH) * (Math.PI * 0.5)) : 0;
+    const weftProfile = onWeft ? Math.cos((weftDist / ORGANZA_YARN_HALF_WIDTH) * (Math.PI * 0.5)) : 0;
+    h = warpOnTop ? Math.max(warpProfile, weftProfile * 0.55) : Math.max(weftProfile, warpProfile * 0.55);
+    shade = 0.85 + 0.18 * h;
+    alpha = onWarp && onWeft ? 255 : Math.round(185 + 70 * h);
+  }
+
+  return {
+    height: h,
+    r: Math.min(255, Math.round(baseR * shade)),
+    g: Math.min(255, Math.round(baseG * shade)),
+    b: Math.min(255, Math.round(baseB * shade)),
+    a: alpha
+  };
+}
+
 /**
- * Generates paired procedural woven linen diffuse & tangent-space normal maps
- * with cylindrical warp/weft yarns and natural flax slubs.
+ * Generates (and caches) procedural paired diffuse & tangent-space normal textures
+ * for any ClothPreset weave pattern, falling back to `fallbackColorHex` when the preset
+ * specifies `color: null`.
  */
-export function createLinenTextures(colorHex, maxAnisotropy) {
+export function getClothTextureSet(clothPreset, fallbackColorHex, maxAnisotropy = 4) {
+  const spec = CLOTH_CATALOG[clothPreset] || CLOTH_CATALOG[ClothPreset.DESIGN_DEFAULT];
+  const resolvedColor = spec.color || fallbackColorHex;
+  const cacheKey = `${clothPreset}|${resolvedColor}`;
+
+  if (clothTextureCache.has(cacheKey)) {
+    return clothTextureCache.get(cacheKey);
+  }
+
   const size = LINEN_TEXTURE_SIZE;
-  const yarns = LINEN_WEAVE_YARNS;
+  const yarns = spec.yarns || LINEN_WEAVE_YARNS;
   const heightField = new Float32Array(size * size);
 
-  const baseColor = new THREE.Color(colorHex);
+  const baseColor = new THREE.Color(resolvedColor);
   const baseR = baseColor.r * 255;
   const baseG = baseColor.g * 255;
   const baseB = baseColor.b * 255;
+
+  const weftColor = new THREE.Color(TWILL_WEFT_TINT_HEX);
+  const weftR = weftColor.r * 255;
+  const weftG = weftColor.g * 255;
+  const weftB = weftColor.b * 255;
 
   const diffuseCanvas = document.createElement('canvas');
   diffuseCanvas.width = size;
@@ -261,37 +468,31 @@ export function createLinenTextures(colorHex, maxAnisotropy) {
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
-    const cellY = v * yarns;
-    const rowIdx = Math.floor(cellY);
-    const fy = cellY - rowIdx;
 
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const cellX = u * yarns;
-      const colIdx = Math.floor(cellX);
-      const fx = cellX - colIdx;
+      let sample;
 
-      const warpOnTop = (rowIdx + colIdx) % 2 === 0;
-      const warpCross = Math.sin(fx * Math.PI);
-      const weftCross = Math.sin(fy * Math.PI);
+      if (spec.weave === ClothWeavePattern.TWILL) {
+        sample = evaluateTwillWeaveSample(u, v, yarns, baseR, baseG, baseB, weftR, weftG, weftB);
+      } else if (spec.weave === ClothWeavePattern.SATIN) {
+        sample = evaluateSatinWeaveSample(u, v, yarns, baseR, baseG, baseB);
+      } else if (spec.weave === ClothWeavePattern.AIDA) {
+        sample = evaluateAidaWeaveSample(u, v, yarns, baseR, baseG, baseB);
+      } else if (spec.weave === ClothWeavePattern.VELVET) {
+        sample = evaluateVelvetWeaveSample(u, v, yarns, baseR, baseG, baseB);
+      } else if (spec.weave === ClothWeavePattern.ORGANZA) {
+        sample = evaluateOrganzaWeaveSample(u, v, yarns, baseR, baseG, baseB);
+      } else {
+        sample = evaluatePlainWeaveSample(u, v, yarns, baseR, baseG, baseB);
+      }
 
-      const warpOverArch = warpOnTop ? 0.62 + 0.38 * Math.sin(fy * Math.PI) : 0.22;
-      const weftOverArch = !warpOnTop ? 0.62 + 0.38 * Math.sin(fx * Math.PI) : 0.22;
-
-      const warpH = Math.pow(Math.max(0, warpCross), 0.55) * warpOverArch;
-      const weftH = Math.pow(Math.max(0, weftCross), 0.55) * weftOverArch;
-      const yarnGrain = 0.88 + 0.22 * periodicSmoothNoise(u, v, yarns * 3, yarns * 3);
-      const slubTint = 0.94 + 0.12 * hash1D(warpOnTop ? colIdx : rowIdx + 97);
-
-      const h = Math.max(warpH, weftH) * yarnGrain;
-      heightField[y * size + x] = h;
-
-      const shade = (0.76 + 0.28 * h) * slubTint;
+      heightField[y * size + x] = sample.height;
       const idx = (y * size + x) * 4;
-      img.data[idx] = Math.min(255, Math.round(baseR * shade));
-      img.data[idx + 1] = Math.min(255, Math.round(baseG * shade));
-      img.data[idx + 2] = Math.min(255, Math.round(baseB * shade));
-      img.data[idx + 3] = 255;
+      img.data[idx] = sample.r;
+      img.data[idx + 1] = sample.g;
+      img.data[idx + 2] = sample.b;
+      img.data[idx + 3] = sample.a;
     }
   }
 
@@ -302,9 +503,27 @@ export function createLinenTextures(colorHex, maxAnisotropy) {
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = maxAnisotropy;
+  map.userData.sharedCache = true;
 
-  const normalMap = buildNormalTextureFromHeightfield(heightField, size, 3.2, maxAnisotropy);
-  return { map, normalMap };
+  const normalMap = buildNormalTextureFromHeightfield(
+    heightField,
+    size,
+    spec.normalStrength || 3.2,
+    maxAnisotropy
+  );
+  normalMap.userData.sharedCache = true;
+
+  const set = { map, normalMap, spec };
+  clothTextureCache.set(cacheKey, set);
+  return set;
+}
+
+/**
+ * Generates paired procedural woven linen diffuse & tangent-space normal maps
+ * (backward-compatible wrapper around `getClothTextureSet`).
+ */
+export function createLinenTextures(colorHex, maxAnisotropy) {
+  return getClothTextureSet(ClothPreset.DESIGN_DEFAULT, colorHex, maxAnisotropy);
 }
 
 /**

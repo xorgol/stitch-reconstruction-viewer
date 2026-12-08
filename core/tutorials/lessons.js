@@ -12,6 +12,7 @@ import {
   ThreadMaterial,
   ThreadSystem
 } from '../constants.js';
+import { CHM_TUTORIAL_LESSONS, loadChmLessonGraph } from './chm-tutorial.js';
 
 const point = (x, y, h) => (
   h == null
@@ -868,9 +869,20 @@ export const TUTORIAL_LESSONS = Object.freeze([
   buildFrenchKnotDrill(),
   buildChainInterlaceDrill(),
   buildSuzhouSeedKnotDrill(),
-  buildFlowerSprigProject()
+  buildFlowerSprigProject(),
+  ...CHM_TUTORIAL_LESSONS
 ]);
 
 export function getLessonById(lessonId) {
   return TUTORIAL_LESSONS.find(lesson => lesson.id === lessonId) || TUTORIAL_LESSONS[0];
+}
+
+/**
+ * Returns the stitch graph for any tutorial lesson, resolving bundled CHM museum lessons lazily.
+ */
+export async function resolveLessonGraph(lesson, fetchTextFn) {
+  if (lesson && lesson.graph) {
+    return lesson.graph;
+  }
+  return loadChmLessonGraph(lesson.id, fetchTextFn);
 }

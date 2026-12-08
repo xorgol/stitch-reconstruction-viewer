@@ -6,9 +6,13 @@
 
 import {
   BuildMode,
+  CLOTH_CATALOG,
+  CLOTH_PRESET_ORDER,
   CameraFollowMode,
   CameraMotion,
   CameraView,
+  ClothPreset,
+  DEFAULT_CLOTH_OPACITY,
   Handedness,
   KinematicsPhase,
   LessonCategory,
@@ -26,7 +30,11 @@ import {
 } from '../../core/constants.js';
 import { mirrorGraphHorizontally } from '../../core/formats/graph.js';
 import { StitchStage } from '../../core/scene/stitch-stage.js';
-import { TUTORIAL_LESSONS, getLessonById } from '../../core/tutorials/lessons.js';
+import {
+  TUTORIAL_LESSONS,
+  getLessonById,
+  resolveLessonGraph
+} from '../../core/tutorials/lessons.js';
 
 const $ = selector => document.querySelector(selector);
 
@@ -42,6 +50,7 @@ const ScrubDragState = Object.freeze({
 const tutorialState = {
   lesson: TUTORIAL_LESSONS[0],
   activeGraph: null,
+  activeLoadToken: 0,
   activeStitchIndex: 0,
   localT: INITIAL_STITCH_OFFSET,
   loopPauseRemaining: 0,
@@ -51,6 +60,8 @@ const tutorialState = {
   cameraFollowMode: CameraFollowMode.AUTO_MACRO,
   handedness: Handedness.RIGHT,
   renderStyle: RenderStyle.CLARITY,
+  clothPreset: ClothPreset.DESIGN_DEFAULT,
+  clothOpacity: DEFAULT_CLOTH_OPACITY,
   transferVisibility: OverlayState.VISIBLE,
   holeMarkerVisibility: OverlayState.VISIBLE,
   speedStitchesPerSec: 0.42,
@@ -83,6 +94,12 @@ function loadSavedStorage() {
       if (typeof prefs.speedStitchesPerSec === 'number') {
         tutorialState.speedStitchesPerSec = prefs.speedStitchesPerSec;
       }
+      if (prefs.clothPreset && CLOTH_CATALOG[prefs.clothPreset]) {
+        tutorialState.clothPreset = prefs.clothPreset;
+      }
+      if (typeof prefs.clothOpacity === 'number' && Number.isFinite(prefs.clothOpacity)) {
+        tutorialState.clothOpacity = Math.max(0, Math.min(1, prefs.clothOpacity));
+      }
     }
   } catch {
     // Ignore storage access errors in restricted contexts.
@@ -111,7 +128,9 @@ function savePreferences() {
     localStorage.setItem(TUTORIAL_PREFS_STORAGE_KEY, JSON.stringify({
       handedness: tutorialState.handedness,
       renderStyle: tutorialState.renderStyle,
-      speedStitchesPerSec: tutorialState.speedStitchesPerSec
+      speedStitchesPerSec: tutorialState.speedStitchesPerSec,
+      clothPreset: tutorialState.clothPreset,
+      clothOpacity: tutorialState.clothOpacity
     }));
   } catch {
     // Ignore storage errors.
@@ -409,21 +428,75 @@ function jumpToStitch(stitchIndex) {
   applyStageProgress(SyncMode.FORCE);
 }
 
-function loadLesson(lessonId, buildMode) {
-  tutorialState.lesson = getLessonById(lessonId);
-  const rawGraph = tutorialState.lesson.graph;
+async function browserFetchText(relativePath) {
+  const response = await fetch(relativePath);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} loading ${relativePath}`);
+  }
+  return response.text();
+}
+
+function renderLessonAttribution(attribution) {
+  const el = $('#lessonAttribution');
+  if (!el) {
+    return;
+  }
+
+  if (!attribution) {
+    el.textContent = '';
+    el.hidden = true;
+    return;
+  }
+
+  el.textContent = '';
+  const sourceLabel = document.createElement('span');
+  sourceLabel.textContent = 'Archive source: ';
+  const link = document.createElement('a');
+  link.href = attribution.url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = attribution.credit;
+  const termsText = document.createElement('span');
+  termsText.textContent = ` · ${attribution.terms}`;
+
+  el.append(sourceLabel, link, termsText);
+  el.hidden = false;
+}
+
+async function loadLesson(lessonId, buildMode) {
+  const loadToken = ++tutorialState.activeLoadToken;
+  const lesson = getLessonById(lessonId);
+  tutorialState.lesson = lesson;
+
+  $('#lessonSelect').value = lesson.id;
+  $('#lessonTitle').textContent = lesson.title;
+  $('#lessonSub').textContent = lesson.graph ? lesson.subtitle : 'Loading museum stitch data…';
+
+  let rawGraph;
+  try {
+    rawGraph = await resolveLessonGraph(lesson, browserFetchText);
+  } catch (err) {
+    if (loadToken !== tutorialState.activeLoadToken) {
+      return;
+    }
+    $('#lessonSub').textContent = `Could not load lesson (${err.message}).`;
+    return;
+  }
+
+  if (loadToken !== tutorialState.activeLoadToken) {
+    return;
+  }
+
+  $('#lessonSub').textContent = lesson.subtitle;
   tutorialState.activeGraph = tutorialState.handedness === Handedness.LEFT
     ? mirrorGraphHorizontally(rawGraph)
     : rawGraph;
 
-  $('#lessonSelect').value = tutorialState.lesson.id;
-  $('#lessonTitle').textContent = tutorialState.lesson.title;
-  $('#lessonSub').textContent = tutorialState.lesson.subtitle;
-
   stage.setVisualOptions({
     focusCurrentStep: true,
     colorByCertainty: false,
-    translucentGround: false,
+    clothPreset: tutorialState.clothPreset,
+    clothOpacity: tutorialState.clothOpacity,
     showBackTravels: true,
     renderStyle: tutorialState.renderStyle,
     transferVisibility: tutorialState.transferVisibility,
@@ -434,8 +507,14 @@ function loadLesson(lessonId, buildMode) {
   stage.loadGraph(tutorialState.activeGraph, buildMode);
   buildRoadmapAndTicks();
   renderPrepChecklist();
+  renderLessonAttribution(lesson.attribution || null);
 
-  const saved = tutorialState.progressByLesson[tutorialState.lesson.id];
+  const nextStepBtn = $('#nextStepBtn');
+  if (nextStepBtn) {
+    nextStepBtn.hidden = tutorialState.activeGraph.steps.length <= 1;
+  }
+
+  const saved = tutorialState.progressByLesson[lesson.id];
   const savedIdx = saved && typeof saved.stitchIndex === 'number' ? saved.stitchIndex : 0;
   const clampedIdx = Math.max(0, Math.min(stage.flatStitches.length - 1, savedIdx));
 
@@ -493,6 +572,8 @@ $('#themeToggle').onclick = () => {
   drillsGroup.label = 'Core Stitch Drills';
   const projectsGroup = document.createElement('optgroup');
   projectsGroup.label = 'Guided Projects';
+  const historicalGroup = document.createElement('optgroup');
+  historicalGroup.label = 'Chicago History Museum (18th c.)';
 
   TUTORIAL_LESSONS.forEach(lesson => {
     const opt = document.createElement('option');
@@ -500,15 +581,16 @@ $('#themeToggle').onclick = () => {
     opt.textContent = `${lesson.title} (${lesson.difficulty})`;
     if (lesson.category === LessonCategory.DRILL) {
       drillsGroup.append(opt);
+    } else if (lesson.category === LessonCategory.HISTORICAL) {
+      historicalGroup.append(opt);
     } else {
       projectsGroup.append(opt);
     }
   });
 
-  selectEl.append(drillsGroup, projectsGroup);
+  selectEl.append(drillsGroup, projectsGroup, historicalGroup);
   selectEl.onchange = () => {
-    loadLesson(selectEl.value, BuildMode.RESET_CAMERA);
-    saveProgress();
+    loadLesson(selectEl.value, BuildMode.RESET_CAMERA).then(() => saveProgress());
   };
 })();
 
@@ -550,6 +632,21 @@ $('#nextStitchCta').onclick = () => {
   saveProgress();
   applyStageProgress(SyncMode.FORCE);
 };
+
+function jumpToAdjacentStep(directionDelta) {
+  if (!tutorialState.activeGraph || stage.stepStartIndices.length < 2) {
+    return;
+  }
+  const currentStep = stage.stepIndexOfStitch(tutorialState.activeStitchIndex);
+  const maxStep = tutorialState.activeGraph.steps.length - 1;
+  const targetStep = Math.max(0, Math.min(maxStep, currentStep + directionDelta));
+  jumpToStitch(stage.stepStartIndices[targetStep] || 0);
+}
+
+const nextStepBtnEl = $('#nextStepBtn');
+if (nextStepBtnEl) {
+  nextStepBtnEl.onclick = () => jumpToAdjacentStep(1);
+}
 
 $('#loopToggle').onclick = () => {
   tutorialState.loopMode = tutorialState.loopMode === LoopMode.SINGLE_STITCH
@@ -595,11 +692,52 @@ $('#speedSelect').onchange = e => {
   savePreferences();
 };
 
-$('#leftHandedToggle').onchange = e => {
+function syncClothUi() {
+  const transparencyPct = Math.round((1 - tutorialState.clothOpacity) * 100);
+  $('#clothSelect').value = tutorialState.clothPreset;
+  $('#clothTransparency').value = String(transparencyPct);
+  $('#clothTransparencyVal').textContent = `${transparencyPct}%`;
+}
+
+(function initClothControls() {
+  const selectEl = $('#clothSelect');
+  CLOTH_PRESET_ORDER.forEach(presetId => {
+    const spec = CLOTH_CATALOG[presetId];
+    const opt = document.createElement('option');
+    opt.value = presetId;
+    opt.textContent = spec.label;
+    selectEl.append(opt);
+  });
+
+  selectEl.onchange = () => {
+    const preset = selectEl.value;
+    const spec = CLOTH_CATALOG[preset];
+    if (!spec) {
+      return;
+    }
+    tutorialState.clothPreset = preset;
+    tutorialState.clothOpacity = spec.defaultOpacity;
+    syncClothUi();
+    savePreferences();
+    stage.setVisualOptions({
+      clothPreset: tutorialState.clothPreset,
+      clothOpacity: tutorialState.clothOpacity
+    });
+  };
+
+  $('#clothTransparency').oninput = e => {
+    tutorialState.clothOpacity = 1 - Number(e.target.value) / 100;
+    syncClothUi();
+    savePreferences();
+    stage.setVisualOptions({ clothOpacity: tutorialState.clothOpacity });
+  };
+})();
+
+$('#leftHandedToggle').onchange = async e => {
   tutorialState.handedness = e.target.checked ? Handedness.LEFT : Handedness.RIGHT;
   savePreferences();
   const preservedIndex = tutorialState.activeStitchIndex;
-  loadLesson(tutorialState.lesson.id, BuildMode.KEEP_CAMERA);
+  await loadLesson(tutorialState.lesson.id, BuildMode.KEEP_CAMERA);
   jumpToStitch(preservedIndex);
 };
 
@@ -620,16 +758,28 @@ $('#realisticToggle').onchange = e => {
   stage.setVisualOptions({ renderStyle: tutorialState.renderStyle });
 };
 
-$('#resetProgressBtn').onclick = () => {
+$('#resetProgressBtn').onclick = async () => {
   delete tutorialState.progressByLesson[tutorialState.lesson.id];
   saveProgress();
-  loadLesson(tutorialState.lesson.id, BuildMode.KEEP_CAMERA);
+  await loadLesson(tutorialState.lesson.id, BuildMode.KEEP_CAMERA);
   jumpToStitch(0);
 };
 
 document.addEventListener('keydown', e => {
   const target = e.target;
   if (!target || target.closest('textarea, input, select')) {
+    return;
+  }
+
+  if (e.key === 'ArrowRight' && e.shiftKey) {
+    e.preventDefault();
+    jumpToAdjacentStep(1);
+    return;
+  }
+
+  if (e.key === 'ArrowLeft' && e.shiftKey) {
+    e.preventDefault();
+    jumpToAdjacentStep(-1);
     return;
   }
 
@@ -660,6 +810,7 @@ loadSavedStorage();
 $('#speedSelect').value = String(tutorialState.speedStitchesPerSec);
 $('#leftHandedToggle').checked = tutorialState.handedness === Handedness.LEFT;
 $('#realisticToggle').checked = tutorialState.renderStyle === RenderStyle.REALISTIC;
+syncClothUi();
 
 stage.startLoop(dt => {
   if (tutorialState.playbackState !== PlaybackState.PLAYING) {
@@ -710,4 +861,9 @@ stage.startLoop(dt => {
   applyStageProgress(SyncMode.FORCE);
 });
 
-loadLesson(tutorialState.lesson.id, BuildMode.RESET_CAMERA);
+const requestedLessonId = new URLSearchParams(window.location.search).get('lesson');
+const initialLessonId = requestedLessonId && TUTORIAL_LESSONS.some(l => l.id === requestedLessonId)
+  ? requestedLessonId
+  : tutorialState.lesson.id;
+
+loadLesson(initialLessonId, BuildMode.RESET_CAMERA);

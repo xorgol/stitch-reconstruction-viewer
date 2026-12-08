@@ -5,6 +5,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  BUNDLED_ATTRIBUTION,
+  CLOTH_CATALOG,
+  CLOTH_PRESET_ORDER,
+  ClothPreset,
+  ClothWeavePattern,
   FabricFace,
   GeometryDetail,
   Handedness,
@@ -16,6 +21,7 @@ import {
   PlungeMode,
   ReadingMode,
   StitchTechnique,
+  ThreadMaterial,
   ThreadSystem,
   UvScaleMode
 } from '../core/constants.js';
@@ -34,10 +40,19 @@ import {
   evaluateStitchKinematics,
   resolveTutorialStitchTrajectory
 } from '../core/kinematics/stitch-kinematics.js';
-import { TUTORIAL_LESSONS, getLessonById } from '../core/tutorials/lessons.js';
+import {
+  CHM_BLOSSOM_LESSON_ID,
+  CHM_FULL_LESSON_ID
+} from '../core/tutorials/chm-tutorial.js';
+import {
+  TUTORIAL_LESSONS,
+  getLessonById,
+  resolveLessonGraph
+} from '../core/tutorials/lessons.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
+const readRepoText = relativePath => fs.readFile(path.join(ROOT_DIR, relativePath), 'utf8');
 
 test('parses all 5 bundled CHM Historical Florals DST files accurately', async () => {
   for (const design of BUNDLED_DESIGNS) {
@@ -125,14 +140,15 @@ test('mirrorGraphHorizontally mirrors coordinates and formula metadata without m
   assert.equal(mirrored.steps[0].note, lesson.graph.steps[0].leftHandedNote);
 });
 
-test('all tutorial lessons validate and flatten cleanly', () => {
-  assert.equal(TUTORIAL_LESSONS.length, 9);
+test('all tutorial lessons validate and flatten cleanly', async () => {
+  assert.equal(TUTORIAL_LESSONS.length, 11);
 
   for (const lesson of TUTORIAL_LESSONS) {
     assert.ok(lesson.id);
     assert.ok(lesson.prep && Array.isArray(lesson.prep.materials) && lesson.prep.materials.length > 0);
-    validateStitchGraph(lesson.graph);
-    const flat = flattenStitchGraph(lesson.graph);
+    const graph = await resolveLessonGraph(lesson, readRepoText);
+    validateStitchGraph(graph);
+    const flat = flattenStitchGraph(graph);
     assert.ok(flat.flatStitches.length > 0);
   }
 });
@@ -283,4 +299,64 @@ test('multi-wrap seed knots and chain links maintain volume and continuous plung
     });
     assert.ok(maxY - minY > 1.0, `Chain link ${idx} collapsed vertically: ${maxY - minY}`);
   });
+});
+
+test('cloth catalog defines valid weaves and physical properties for all presets', () => {
+  const validWeaves = new Set(Object.values(ClothWeavePattern));
+  const presetValues = Object.values(ClothPreset);
+  assert.equal(CLOTH_PRESET_ORDER.length, presetValues.length);
+
+  for (const presetId of CLOTH_PRESET_ORDER) {
+    const spec = CLOTH_CATALOG[presetId];
+    assert.ok(spec, `Missing CLOTH_CATALOG entry for ${presetId}`);
+    assert.ok(typeof spec.label === 'string' && spec.label.length > 0);
+    assert.ok(validWeaves.has(spec.weave), `Invalid weave on ${presetId}: ${spec.weave}`);
+    assert.ok(spec.yarns > 0 && spec.repeatMm > 0);
+    assert.ok(Number.isFinite(spec.roughness) && spec.roughness >= 0 && spec.roughness <= 1);
+    assert.ok(Number.isFinite(spec.sheen) && spec.sheen >= 0 && spec.sheen <= 1);
+    assert.ok(Number.isFinite(spec.normalScale) && spec.normalScale >= 0);
+    assert.ok(Number.isFinite(spec.defaultOpacity) && spec.defaultOpacity >= 0 && spec.defaultOpacity <= 1);
+  }
+});
+
+test('CHM Historical Florals blossom study and full motif tutorials build cleanly with valid coaching and kinematics', async () => {
+  const blossomLesson = getLessonById(CHM_BLOSSOM_LESSON_ID);
+  assert.deepEqual(blossomLesson.attribution, BUNDLED_ATTRIBUTION);
+
+  const blossomGraph = await resolveLessonGraph(blossomLesson, readRepoText);
+  validateStitchGraph(blossomGraph);
+  assert.equal(blossomGraph.steps.length, 4);
+  assert.ok(Array.isArray(blossomGraph.transferPaths) && blossomGraph.transferPaths.length > 0);
+
+  const blossomFlat = flattenStitchGraph(blossomGraph);
+  assert.equal(blossomFlat.flatStitches.length, 235);
+  assert.ok(blossomFlat.flatStitches.length <= MULTI_STRAND_MAX_STITCHES);
+  const cx = (blossomFlat.bounds.xMin + blossomFlat.bounds.xMax) * 0.5;
+  const cy = (blossomFlat.bounds.yMin + blossomFlat.bounds.yMax) * 0.5;
+  assert.ok(Math.abs(cx) < 1 && Math.abs(cy) < 1, `Expected centered excerpt, got (${cx}, ${cy})`);
+
+  for (const thread of Object.values(blossomGraph.threads)) {
+    assert.equal(thread.material, ThreadMaterial.SILK);
+  }
+  for (const phaseT of [0.1, 0.45, 0.72, 0.94]) {
+    const snap = evaluateStitchKinematics(blossomFlat.flatStitches[0], phaseT, Handedness.RIGHT);
+    assert.ok(snap.activeThreadPoints.length >= 2);
+  }
+
+  const mirroredBlossom = mirrorGraphHorizontally(blossomGraph);
+  validateStitchGraph(mirroredBlossom);
+
+  const fullLesson = getLessonById(CHM_FULL_LESSON_ID);
+  assert.deepEqual(fullLesson.attribution, BUNDLED_ATTRIBUTION);
+  const fullGraph = await resolveLessonGraph(fullLesson, readRepoText);
+  validateStitchGraph(fullGraph);
+  assert.equal(fullGraph.steps.length, 32);
+  assert.ok(Array.isArray(fullGraph.transferPaths) && fullGraph.transferPaths.length > 0);
+
+  const fullFlat = flattenStitchGraph(fullGraph);
+  assert.equal(fullFlat.flatStitches.length, 7803);
+  for (const step of fullGraph.steps) {
+    assert.ok(step.techniqueId && step.techniqueId !== StitchTechnique.GENERIC);
+    assert.ok(step.note && step.leftHandedNote && step.commonMistake);
+  }
 });

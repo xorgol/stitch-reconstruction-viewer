@@ -101,6 +101,14 @@
             </svg>
           </button>
 
+          <button type="button" class="transport-btn tutorial-btn tutorial-step-btn" id="nextStepBtn" title="Jump to the next step (Shift+Right Arrow)" hidden>
+            <span>Next Step</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="5 4 15 12 5 20 5 4" />
+              <line x1="19" y1="5" x2="19" y2="19" />
+            </svg>
+          </button>
+
           <span class="stitch-counter" id="stitchCount" aria-live="off">Stitch 1 / 1</span>
         </div>
 
@@ -111,7 +119,17 @@
               <option value="0.22">0.35× Slow</option>
               <option value="0.42" selected>0.65× Steady</option>
               <option value="0.72">1.0× Normal</option>
+              <option value="3.5">5.0× Fast</option>
             </select>
+          </label>
+          <label for="clothSelect" class="cloth-control">
+            <span>Cloth</span>
+            <select id="clothSelect" aria-label="Select ground cloth material"></select>
+          </label>
+          <label for="clothTransparency" class="cloth-alpha-control">
+            <span>Transparency</span>
+            <input type="range" id="clothTransparency" min="0" max="100" value="0" aria-label="Cloth transparency percentage">
+            <span class="cloth-alpha-val" id="clothTransparencyVal">0%</span>
           </label>
           <label><input type="checkbox" id="leftHandedToggle"> <span>Left-handed</span></label>
           <label><input type="checkbox" id="transferToggle" checked> <span>Transfer lines</span></label>
@@ -143,6 +161,8 @@
           <strong>Watch out</strong>
           <p id="mistakeText"></p>
         </div>
+
+        <p class="lesson-attribution" id="lessonAttribution" hidden></p>
       </section>
 
       <section class="card" aria-labelledby="prepHeading">

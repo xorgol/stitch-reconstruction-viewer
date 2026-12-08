@@ -7,9 +7,14 @@ import {
   BUNDLED_ATTRIBUTION,
   BuildMode,
   CERTAINTY_META,
+  CLOTH_CATALOG,
+  CLOTH_PRESET_ORDER,
   CameraMotion,
   CameraView,
   Certainty,
+  ClothPreset,
+  DEFAULT_CLOTH_OPACITY,
+  DISPLAY_PREFS_STORAGE_KEY,
   EDITABLE_CERTAINTIES,
   HighlightState,
   MAX_INLINE_JSON_CHARS,
@@ -48,12 +53,44 @@ const appState = {
   options: {
     focusCurrentStep: true,
     colorByCertainty: false,
-    translucentGround: false,
+    clothPreset: ClothPreset.DESIGN_DEFAULT,
+    clothOpacity: DEFAULT_CLOTH_OPACITY,
     showBackTravels: true,
     speedStitchesPerSec: 2,
     readingMode: ReadingMode.HAND
   }
 };
+
+function loadDisplayPreferences() {
+  try {
+    const raw = localStorage.getItem(DISPLAY_PREFS_STORAGE_KEY);
+    if (!raw) {
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.clothPreset && CLOTH_CATALOG[parsed.clothPreset]) {
+      appState.options.clothPreset = parsed.clothPreset;
+    }
+    if (parsed && typeof parsed.clothOpacity === 'number' && Number.isFinite(parsed.clothOpacity)) {
+      appState.options.clothOpacity = Math.max(0, Math.min(1, parsed.clothOpacity));
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+}
+
+function saveDisplayPreferences() {
+  try {
+    localStorage.setItem(DISPLAY_PREFS_STORAGE_KEY, JSON.stringify({
+      clothPreset: appState.options.clothPreset,
+      clothOpacity: appState.options.clothOpacity
+    }));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+loadDisplayPreferences();
 
 const stageEl = $('#stage');
 const stage = new StitchStage({
@@ -66,7 +103,8 @@ $('#load').remove();
 stage.setVisualOptions({
   focusCurrentStep: appState.options.focusCurrentStep,
   colorByCertainty: appState.options.colorByCertainty,
-  translucentGround: appState.options.translucentGround,
+  clothPreset: appState.options.clothPreset,
+  clothOpacity: appState.options.clothOpacity,
   showBackTravels: appState.options.showBackTravels,
   renderStyle: RenderStyle.REALISTIC
 });
@@ -691,10 +729,48 @@ $('#certMode').onchange = e => {
   stage.setVisualOptions({ colorByCertainty: appState.options.colorByCertainty });
 };
 
-$('#xray').onchange = e => {
-  appState.options.translucentGround = e.target.checked;
-  stage.setVisualOptions({ translucentGround: appState.options.translucentGround });
-};
+function syncClothUi() {
+  const transparencyPct = Math.round((1 - appState.options.clothOpacity) * 100);
+  $('#clothSelect').value = appState.options.clothPreset;
+  $('#clothTransparency').value = String(transparencyPct);
+  $('#clothTransparencyVal').textContent = `${transparencyPct}%`;
+}
+
+(function initClothControls() {
+  const selectEl = $('#clothSelect');
+  CLOTH_PRESET_ORDER.forEach(presetId => {
+    const spec = CLOTH_CATALOG[presetId];
+    const opt = document.createElement('option');
+    opt.value = presetId;
+    opt.textContent = spec.label;
+    selectEl.append(opt);
+  });
+
+  syncClothUi();
+
+  selectEl.onchange = () => {
+    const preset = selectEl.value;
+    const spec = CLOTH_CATALOG[preset];
+    if (!spec) {
+      return;
+    }
+    appState.options.clothPreset = preset;
+    appState.options.clothOpacity = spec.defaultOpacity;
+    syncClothUi();
+    saveDisplayPreferences();
+    stage.setVisualOptions({
+      clothPreset: appState.options.clothPreset,
+      clothOpacity: appState.options.clothOpacity
+    });
+  };
+
+  $('#clothTransparency').oninput = e => {
+    appState.options.clothOpacity = 1 - Number(e.target.value) / 100;
+    syncClothUi();
+    saveDisplayPreferences();
+    stage.setVisualOptions({ clothOpacity: appState.options.clothOpacity });
+  };
+})();
 
 $('#backOn').onchange = e => {
   appState.options.showBackTravels = e.target.checked;

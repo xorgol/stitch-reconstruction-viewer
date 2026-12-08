@@ -165,7 +165,8 @@ export const HoleKind = Object.freeze({
 
 export const LessonCategory = Object.freeze({
   DRILL: 'drill',
-  PROJECT: 'project'
+  PROJECT: 'project',
+  HISTORICAL: 'historical'
 });
 
 export const StitchGeometryKind = Object.freeze({
@@ -201,8 +202,163 @@ export const EmbroideryFormat = Object.freeze({
 });
 
 export const THEME_STORAGE_KEY = 'stitch_viewer_theme';
+export const DISPLAY_PREFS_STORAGE_KEY = 'stitch_display_prefs_v1';
 export const TUTORIAL_PROGRESS_STORAGE_KEY = 'stitch_tutorial_progress_v1';
 export const TUTORIAL_PREFS_STORAGE_KEY = 'stitch_tutorial_prefs_v1';
+
+export const ClothWeavePattern = Object.freeze({
+  PLAIN: 'plain',
+  TWILL: 'twill',
+  SATIN: 'satin',
+  AIDA: 'aida',
+  VELVET: 'velvet',
+  ORGANZA: 'organza'
+});
+
+export const ClothPreset = Object.freeze({
+  DESIGN_DEFAULT: 'design_default',
+  NATURAL_LINEN: 'natural_linen',
+  IVORY_SILK: 'ivory_silk',
+  SUZHOU_ORGANZA: 'suzhou_organza',
+  AIDA_14CT: 'aida_14ct',
+  INDIGO_DENIM: 'indigo_denim',
+  MIDNIGHT_VELVET: 'midnight_velvet',
+  SAGE_COTTON: 'sage_cotton'
+});
+
+export const CLOTH_PRESET_ORDER = Object.freeze([
+  ClothPreset.DESIGN_DEFAULT,
+  ClothPreset.NATURAL_LINEN,
+  ClothPreset.IVORY_SILK,
+  ClothPreset.SUZHOU_ORGANZA,
+  ClothPreset.AIDA_14CT,
+  ClothPreset.INDIGO_DENIM,
+  ClothPreset.MIDNIGHT_VELVET,
+  ClothPreset.SAGE_COTTON
+]);
+
+export const CLOTH_CATALOG = Object.freeze({
+  [ClothPreset.DESIGN_DEFAULT]: {
+    label: 'Design default (linen)',
+    weave: ClothWeavePattern.PLAIN,
+    color: null,
+    yarns: 48,
+    repeatMm: 16,
+    normalStrength: 3.2,
+    normalScale: 0.85,
+    roughness: 0.94,
+    sheen: 0.1,
+    sheenRoughness: 0.85,
+    sheenColor: '#f5efe2',
+    envMapIntensity: 0.22,
+    defaultOpacity: 1.0
+  },
+  [ClothPreset.NATURAL_LINEN]: {
+    label: 'Natural flax linen',
+    weave: ClothWeavePattern.PLAIN,
+    color: '#d6c7a6',
+    yarns: 44,
+    repeatMm: 16,
+    normalStrength: 3.4,
+    normalScale: 0.9,
+    roughness: 0.94,
+    sheen: 0.12,
+    sheenRoughness: 0.85,
+    sheenColor: '#f3ead6',
+    envMapIntensity: 0.22,
+    defaultOpacity: 1.0
+  },
+  [ClothPreset.IVORY_SILK]: {
+    label: 'Ivory silk satin',
+    weave: ClothWeavePattern.SATIN,
+    color: '#f1ece0',
+    yarns: 72,
+    repeatMm: 10,
+    normalStrength: 1.4,
+    normalScale: 0.45,
+    roughness: 0.42,
+    sheen: 0.65,
+    sheenRoughness: 0.34,
+    sheenColor: '#ffffff',
+    envMapIntensity: 0.52,
+    defaultOpacity: 1.0
+  },
+  [ClothPreset.SUZHOU_ORGANZA]: {
+    label: 'Sheer silk organza',
+    weave: ClothWeavePattern.ORGANZA,
+    color: '#ebe7df',
+    yarns: 64,
+    repeatMm: 14,
+    normalStrength: 2.2,
+    normalScale: 0.65,
+    roughness: 0.52,
+    sheen: 0.55,
+    sheenRoughness: 0.38,
+    sheenColor: '#f8f5ee',
+    envMapIntensity: 0.42,
+    defaultOpacity: 0.36
+  },
+  [ClothPreset.AIDA_14CT]: {
+    label: 'Aida 14-ct cotton',
+    weave: ClothWeavePattern.AIDA,
+    color: '#ede6d4',
+    yarns: 24,
+    repeatMm: 10.9,
+    normalStrength: 4.4,
+    normalScale: 1.05,
+    roughness: 0.93,
+    sheen: 0.14,
+    sheenRoughness: 0.85,
+    sheenColor: '#f8f4e8',
+    envMapIntensity: 0.2,
+    defaultOpacity: 1.0
+  },
+  [ClothPreset.INDIGO_DENIM]: {
+    label: 'Indigo denim twill',
+    weave: ClothWeavePattern.TWILL,
+    color: '#2d415c',
+    yarns: 56,
+    repeatMm: 14,
+    normalStrength: 3.5,
+    normalScale: 0.95,
+    roughness: 0.91,
+    sheen: 0.18,
+    sheenRoughness: 0.82,
+    sheenColor: '#7e97ba',
+    envMapIntensity: 0.24,
+    defaultOpacity: 1.0
+  },
+  [ClothPreset.MIDNIGHT_VELVET]: {
+    label: 'Midnight velvet',
+    weave: ClothWeavePattern.VELVET,
+    color: '#1c2130',
+    yarns: 64,
+    repeatMm: 12,
+    normalStrength: 2.0,
+    normalScale: 0.6,
+    roughness: 0.96,
+    sheen: 0.95,
+    sheenRoughness: 0.62,
+    sheenColor: '#5c6fa3',
+    envMapIntensity: 0.18,
+    defaultOpacity: 1.0
+  },
+  [ClothPreset.SAGE_COTTON]: {
+    label: 'Sage plain cotton',
+    weave: ClothWeavePattern.PLAIN,
+    color: '#9aa68f',
+    yarns: 60,
+    repeatMm: 13,
+    normalStrength: 2.5,
+    normalScale: 0.72,
+    roughness: 0.92,
+    sheen: 0.18,
+    sheenRoughness: 0.82,
+    sheenColor: '#dce3d4',
+    envMapIntensity: 0.22,
+    defaultOpacity: 1.0
+  }
+});
 
 /* Binary embroidery parser constants */
 export const DST_HEADER_BYTES = 512;
@@ -266,6 +422,12 @@ export const MACRO_CAMERA_SPAN_FACTOR = 2.6;
 export const FOCUS_DIMMED_OPACITY = 0.28;
 export const CLARITY_COMPLETED_DIM_FACTOR = 0.88;
 export const TRANSLUCENT_FABRIC_OPACITY = 0.35;
+export const DEFAULT_CLOTH_OPACITY = 1.0;
+export const MIN_CLOTH_OPACITY = 0.0;
+export const MAX_CLOTH_OPACITY = 1.0;
+export const CLOTH_HIDE_OPACITY_EPSILON = 0.01;
+export const CLOTH_SHADOW_MIN_OPACITY = 0.15;
+export const CLOTH_PICK_MIN_OPACITY = 0.75;
 export const TRANSFER_LINE_COLOR = 'rgba(56, 114, 178, 0.48)';
 export const GUIDE_PATH_COLOR = '#64748b';
 export const GUIDE_PATH_OPACITY = 0.32;
@@ -335,3 +497,11 @@ export const BUNDLED_ATTRIBUTION = Object.freeze({
   url: 'https://www.chicagohistory.org/historical-florals/',
   terms: 'Personal, noncommercial use only (commercial use strictly prohibited).'
 });
+
+/* Chicago History Museum tutorial configuration */
+export const CHM_TUTORIAL_DESIGN_ID = 'flower-spray-3';
+export const CHM_BLOSSOM_EXCERPT_STEP_INDICES = Object.freeze([13, 14, 15, 20]);
+export const CHM_FABRIC_IVORY_COLOR = '#f1ece0';
+export const CHM_TRANSFER_MAX_PATHS = 64;
+export const CHM_TRANSFER_MAX_POINTS_PER_PATH = 28;
+export const CHM_EXCERPT_HOOP_MARGIN_MM = 14;

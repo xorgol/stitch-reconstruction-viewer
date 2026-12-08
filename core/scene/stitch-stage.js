@@ -10,9 +10,15 @@ import {
   CAMERA_FOV_DEG,
   CAMERA_LERP_SPEED,
   CERTAINTY_META,
+  CLOTH_HIDE_OPACITY_EPSILON,
+  CLOTH_PICK_MIN_OPACITY,
+  CLOTH_SHADOW_MIN_OPACITY,
   CameraFollowMode,
   CameraMotion,
   CameraView,
+  ClothPreset,
+  ClothWeavePattern,
+  DEFAULT_CLOTH_OPACITY,
   DEFAULT_FABRIC_COLOR,
   DEFAULT_FABRIC_THICKNESS_MM,
   FOCUS_DIMMED_OPACITY,
@@ -25,10 +31,11 @@ import {
   Handedness,
   HighlightState,
   KinematicsPhase,
-  LINEN_REPEAT_MM,
   MACRO_CAMERA_MIN_SPAN_MM,
   MACRO_CAMERA_SPAN_FACTOR,
+  MAX_CLOTH_OPACITY,
   MAX_PIXEL_RATIO,
+  MIN_CLOTH_OPACITY,
   MIN_SEGMENT_LENGTH_MM,
   MULTI_STRAND_MAX_STITCHES,
   OverlayState,
@@ -55,9 +62,9 @@ import {
 } from '../kinematics/stitch-kinematics.js';
 import {
   applyThreadMaterialStyle,
-  createLinenTextures,
   createThreadMaterial,
   createTransferOverlayTexture,
+  getClothTextureSet,
   getHoleBadgeTexture
 } from '../materials/material-library.js';
 import {
@@ -181,7 +188,8 @@ export class StitchStage {
     this.visualOptions = {
       focusCurrentStep: true,
       colorByCertainty: false,
-      translucentGround: false,
+      clothPreset: ClothPreset.DESIGN_DEFAULT,
+      clothOpacity: DEFAULT_CLOTH_OPACITY,
       showBackTravels: true,
       renderStyle: RenderStyle.CLARITY,
       transferVisibility: OverlayState.VISIBLE,
@@ -397,33 +405,24 @@ export class StitchStage {
     this.partialStitch = null;
     this.hiddenActiveStitch = null;
     this.selectedItem = null;
-    this.tutorialPhysicsByIdx = this.stageMode === StageMode.TUTORIAL
-      ? computeLessonSettledCurves(flatStitches, this.visualOptions.handedness)
-      : null;
-    this.tutorialPhysicsByIdx = null;
+    this.tutorialPhysicsByIdx =
+      this.stageMode === StageMode.TUTORIAL && flatStitches.length <= MULTI_STRAND_MAX_STITCHES
+        ? computeLessonSettledCurves(flatStitches, this.visualOptions.handedness)
+        : null;
 
     const { fabricW, fabricH, xMin, xMax, yMin, yMax } = bounds;
-    const { map: linenMap, normalMap: linenNormal } = createLinenTextures(
-      (graph.fabric && graph.fabric.color) || DEFAULT_FABRIC_COLOR,
-      this.maxAnisotropy
-    );
-    linenMap.repeat.set(fabricW / LINEN_REPEAT_MM, fabricH / LINEN_REPEAT_MM);
-    linenNormal.repeat.set(fabricW / LINEN_REPEAT_MM, fabricH / LINEN_REPEAT_MM);
 
     this.fabricMesh = new THREE.Mesh(
       new THREE.BoxGeometry(fabricW, DEFAULT_FABRIC_THICKNESS_MM, fabricH),
-      new THREE.MeshStandardMaterial({
-        map: linenMap,
-        normalMap: linenNormal,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughness: 0.94,
+      new THREE.MeshPhysicalMaterial({
         transparent: true,
-        envMapIntensity: 0.22
+        sheenColor: new THREE.Color(0xffffff)
       })
     );
     this.fabricMesh.position.y = -DEFAULT_FABRIC_THICKNESS_MM * 0.5;
     this.fabricMesh.receiveShadow = true;
     this.sceneGroup.add(this.fabricMesh);
+    this.applyFabricAppearance();
 
     if (Array.isArray(graph.transferPaths) && graph.transferPaths.length > 0) {
       const transferTex = createTransferOverlayTexture(graph.transferPaths, fabricW, fabricH, this.maxAnisotropy);
@@ -643,13 +642,39 @@ export class StitchStage {
       opacity: GUIDE_PATH_OPACITY
     });
 
-    flatStitches.forEach(item => {
-      const pts = item.st.front.map(pt => toWorldVec(pt[0], pt[1], 0.05));
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const line = new THREE.Line(geo, guideMat);
-      this.guideGroup.add(line);
-    });
+    let segCount = 0;
+    for (const item of flatStitches) {
+      if (item.st.front.length >= 2) {
+        segCount += item.st.front.length - 1;
+      }
+    }
 
+    if (segCount === 0) {
+      this.sceneGroup.add(this.guideGroup);
+      return;
+    }
+
+    // Batch all guide polylines into one draw call so dense museum lessons render smoothly.
+    const positions = new Float32Array(segCount * 6);
+    let cursor = 0;
+    for (const item of flatStitches) {
+      const pts = item.st.front;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        positions[cursor++] = a[0];
+        positions[cursor++] = 0.05;
+        positions[cursor++] = -a[1];
+        positions[cursor++] = b[0];
+        positions[cursor++] = 0.05;
+        positions[cursor++] = -b[1];
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const lines = new THREE.LineSegments(geo, guideMat);
+    this.guideGroup.add(lines);
     this.sceneGroup.add(this.guideGroup);
   }
 
@@ -776,8 +801,68 @@ export class StitchStage {
     this.hasMacroTarget = true;
   }
 
+  applyFabricAppearance() {
+    if (!this.fabricMesh || !this.lastBounds) {
+      return;
+    }
+
+    const { fabricW, fabricH } = this.lastBounds;
+    const opacity = Math.max(
+      MIN_CLOTH_OPACITY,
+      Math.min(MAX_CLOTH_OPACITY, this.visualOptions.clothOpacity)
+    );
+    const fallbackColor = (this.data && this.data.fabric && this.data.fabric.color) || DEFAULT_FABRIC_COLOR;
+    const { map, normalMap, spec } = getClothTextureSet(
+      this.visualOptions.clothPreset,
+      fallbackColor,
+      this.maxAnisotropy
+    );
+
+    map.repeat.set(fabricW / spec.repeatMm, fabricH / spec.repeatMm);
+    normalMap.repeat.set(fabricW / spec.repeatMm, fabricH / spec.repeatMm);
+
+    const mat = this.fabricMesh.material;
+    if (mat.map !== map || mat.normalMap !== normalMap) {
+      mat.map = map;
+      mat.normalMap = normalMap;
+      mat.needsUpdate = true;
+    }
+
+    mat.normalScale.set(spec.normalScale, spec.normalScale);
+    mat.roughness = spec.roughness;
+    mat.envMapIntensity = spec.envMapIntensity;
+    if ('sheen' in mat) {
+      mat.sheen = spec.sheen;
+      mat.sheenRoughness = spec.sheenRoughness;
+      mat.sheenColor.set(spec.sheenColor);
+    }
+
+    const isOrganza = spec.weave === ClothWeavePattern.ORGANZA;
+    const needsTransparent = opacity < 0.999 || isOrganza;
+    mat.opacity = opacity;
+    mat.transparent = needsTransparent;
+    mat.depthWrite = !needsTransparent;
+
+    this.fabricMesh.visible = opacity > CLOTH_HIDE_OPACITY_EPSILON;
+    this.fabricMesh.receiveShadow = opacity >= CLOTH_SHADOW_MIN_OPACITY;
+
+    if (this.transferOverlayMesh) {
+      this.transferOverlayMesh.material.opacity = opacity > CLOTH_HIDE_OPACITY_EPSILON
+        ? Math.max(0.28, opacity)
+        : 0;
+    }
+  }
+
   setVisualOptions(partialOptions) {
-    Object.assign(this.visualOptions, partialOptions);
+    const normalized = { ...partialOptions };
+    if ('translucentGround' in normalized) {
+      normalized.clothOpacity = normalized.translucentGround
+        ? TRANSLUCENT_FABRIC_OPACITY
+        : DEFAULT_CLOTH_OPACITY;
+      delete normalized.translucentGround;
+    }
+
+    Object.assign(this.visualOptions, normalized);
 
     if (this.transferOverlayMesh) {
       this.transferOverlayMesh.visible = this.visualOptions.transferVisibility === OverlayState.VISIBLE;
@@ -786,8 +871,20 @@ export class StitchStage {
       this.guideGroup.visible = this.visualOptions.renderStyle === RenderStyle.CLARITY;
     }
 
-    this.paintScene();
-    this.setProgress(this.progress, SyncMode.FORCE);
+    this.applyFabricAppearance();
+
+    // Avoid rebuilding thousands of stitch instances when only cloth or overlay options changed.
+    const needsThreadRepaint =
+      'focusCurrentStep' in normalized ||
+      'colorByCertainty' in normalized ||
+      'showBackTravels' in normalized ||
+      'renderStyle' in normalized ||
+      'handedness' in normalized;
+
+    if (needsThreadRepaint) {
+      this.paintScene();
+      this.setProgress(this.progress, SyncMode.FORCE);
+    }
   }
 
   resolveItemColor(item) {
@@ -873,12 +970,7 @@ export class StitchStage {
       this.paintSingleItem(this.selectedItem, HighlightState.HIGHLIGHTED);
     }
 
-    if (this.fabricMesh) {
-      setMaterialOpacity(
-        this.fabricMesh.material,
-        this.visualOptions.translucentGround ? TRANSLUCENT_FABRIC_OPACITY : 1
-      );
-    }
+    this.applyFabricAppearance();
 
     this.lastAppliedProgress = -1;
   }
@@ -1133,7 +1225,7 @@ export class StitchStage {
       }
     });
 
-    if (this.fabricMesh && !this.visualOptions.translucentGround) {
+    if (this.fabricMesh && this.fabricMesh.visible && this.visualOptions.clothOpacity >= CLOTH_PICK_MIN_OPACITY) {
       pickables.push(this.fabricMesh);
     }
 
