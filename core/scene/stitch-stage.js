@@ -41,6 +41,7 @@ import {
   OverlayState,
   POINTER_CLICK_THRESHOLD_PX,
   PlungeMode,
+  RenderOrder,
   RenderStyle,
   SHADOW_MAP_SIZE,
   STAGE_BG_COLOR,
@@ -94,6 +95,17 @@ function setMaterialOpacity(material, opacity) {
   material.opacity = opacity;
   material.transparent = opacity < 1;
   material.depthWrite = opacity >= 1;
+}
+
+// Precompute full-step bounds while count === max instances so raycasting stays accurate,
+// then reset count to 0 and disable frustum culling because dynamic count grows at runtime.
+function finalizeInstancedStitchMesh(mesh) {
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingBox();
+  mesh.computeBoundingSphere();
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = RenderOrder.COMPLETED_THREADS;
 }
 
 function lowerBound(sortedArray, target) {
@@ -287,6 +299,8 @@ export class StitchStage {
     );
     this.activeThreadMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.activeThreadMaterial);
     this.activeThreadMesh.castShadow = true;
+    this.activeThreadMesh.frustumCulled = false;
+    this.activeThreadMesh.renderOrder = RenderOrder.ACTIVE_THREAD;
     this.activeThreadMesh.visible = false;
     this.activeThreadGroup.add(this.activeThreadMesh);
 
@@ -295,7 +309,7 @@ export class StitchStage {
     for (let i = 0; i < 3; i++) {
       const mat = new THREE.SpriteMaterial({ depthTest: false, transparent: true });
       const sprite = new THREE.Sprite(mat);
-      sprite.renderOrder = 10;
+      sprite.renderOrder = RenderOrder.HOLE_MARKERS;
       sprite.visible = false;
       this.holeSprites.push(sprite);
       this.holeMarkerGroup.add(sprite);
@@ -421,6 +435,7 @@ export class StitchStage {
     );
     this.fabricMesh.position.y = -DEFAULT_FABRIC_THICKNESS_MM * 0.5;
     this.fabricMesh.receiveShadow = true;
+    this.fabricMesh.renderOrder = RenderOrder.FABRIC;
     this.sceneGroup.add(this.fabricMesh);
     this.applyFabricAppearance();
 
@@ -436,12 +451,14 @@ export class StitchStage {
       );
       this.transferOverlayMesh.rotation.x = -Math.PI / 2;
       this.transferOverlayMesh.position.y = 0.02;
+      this.transferOverlayMesh.renderOrder = RenderOrder.TRANSFER_OVERLAY;
       this.transferOverlayMesh.visible = this.visualOptions.transferVisibility === OverlayState.VISIBLE;
       this.sceneGroup.add(this.transferOverlayMesh);
     }
 
     if (this.stageMode === StageMode.TUTORIAL) {
       this.buildTutorialGuideLines(flatStitches);
+      this.guideGroup.visible = this.visualOptions.renderStyle === RenderStyle.CLARITY;
     }
 
     const totalStitches = flatStitches.length;
@@ -506,6 +523,7 @@ export class StitchStage {
           );
           item.mesh.castShadow = true;
           item.mesh.receiveShadow = true;
+          item.mesh.renderOrder = RenderOrder.COMPLETED_THREADS;
           item.mesh.userData.items = [item];
           this.sceneGroup.add(item.mesh);
           stepGroup.tubes.push(item);
@@ -566,7 +584,7 @@ export class StitchStage {
         geo.setAttribute('aStitchSeed', new THREE.InstancedBufferAttribute(stitchSeeds, 1));
 
         mesh.castShadow = true;
-        mesh.count = 0;
+        finalizeInstancedStitchMesh(mesh);
         mesh.userData.items = items;
         mesh.userData.materialType = stepMaterialType;
         this.sceneGroup.add(mesh);
@@ -609,7 +627,7 @@ export class StitchStage {
         backGeo.setAttribute('aStitchSeed', new THREE.InstancedBufferAttribute(backSeeds, 1));
 
         backMesh.castShadow = true;
-        backMesh.count = 0;
+        finalizeInstancedStitchMesh(backMesh);
         backMesh.userData.items = stepGroup.backItems;
         backMesh.userData.back = true;
         backMesh.userData.materialType = stepMaterialType;
@@ -639,7 +657,8 @@ export class StitchStage {
     const guideMat = new THREE.LineBasicMaterial({
       color: GUIDE_PATH_COLOR,
       transparent: true,
-      opacity: GUIDE_PATH_OPACITY
+      opacity: GUIDE_PATH_OPACITY,
+      depthWrite: false
     });
 
     let segCount = 0;
@@ -674,6 +693,7 @@ export class StitchStage {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const lines = new THREE.LineSegments(geo, guideMat);
+    lines.renderOrder = RenderOrder.GUIDE_LINES;
     this.guideGroup.add(lines);
     this.sceneGroup.add(this.guideGroup);
   }
@@ -1076,11 +1096,24 @@ export class StitchStage {
 
     const showHoles = this.visualOptions.holeMarkerVisibility === OverlayState.VISIBLE;
     const isCinchPhase = snapshot.phase === KinematicsPhase.CINCH;
-    const tightPairNudge = snapshot.holes.length >= 2
-      && Math.hypot(
+    const holeDist = snapshot.holes.length >= 2
+      ? Math.hypot(
         snapshot.holes[1].point[0] - snapshot.holes[0].point[0],
         snapshot.holes[1].point[1] - snapshot.holes[0].point[1]
-      ) < 2.2;
+      )
+      : Infinity;
+    const tightPairNudge = holeDist < 2.2;
+
+    let nudgeDx = 0;
+    let nudgeDy = 0;
+    if (tightPairNudge) {
+      if (holeDist > 1e-4) {
+        nudgeDx = ((snapshot.holes[1].point[0] - snapshot.holes[0].point[0]) / holeDist) * 0.32;
+        nudgeDy = ((snapshot.holes[1].point[1] - snapshot.holes[0].point[1]) / holeDist) * 0.32;
+      } else {
+        nudgeDx = 0.32;
+      }
+    }
 
     this.holeSprites.forEach((sprite, idx) => {
       const hole = snapshot.holes[idx];
@@ -1096,8 +1129,8 @@ export class StitchStage {
         sprite.material.needsUpdate = true;
       }
 
-      // Shrink idle badges during CINCH and nudge tight pairs apart so micro-knots remain clearly visible.
-      const baseScale = hole.isActive ? 2.1 : (isCinchPhase ? 1.25 : 1.75);
+      // Shrink idle badges during CINCH and keep vertical height low so camera parallax stays centered on holes.
+      const baseScale = hole.isActive ? 2.0 : (isCinchPhase ? 1.15 : 1.65);
       const scale = tightPairNudge ? baseScale * 0.72 : baseScale;
       sprite.material.opacity = isCinchPhase && !hole.isActive ? 0.65 : 1;
       sprite.scale.set(scale, scale, 1);
@@ -1106,9 +1139,10 @@ export class StitchStage {
       let hy = hole.point[1];
       if (tightPairNudge) {
         const offsetSign = idx === 0 ? -1 : 1;
-        hx += offsetSign * 0.85;
+        hx += offsetSign * nudgeDx;
+        hy += offsetSign * nudgeDy;
       }
-      sprite.position.copy(toWorldVec(hx, hy, hole.isActive ? 1.55 : 1.2));
+      sprite.position.copy(toWorldVec(hx, hy, hole.isActive ? 0.95 : 0.58));
       sprite.visible = true;
     });
 

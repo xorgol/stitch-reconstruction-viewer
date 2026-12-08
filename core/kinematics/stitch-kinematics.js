@@ -91,6 +91,58 @@ function resamplePolyline3D(points, count) {
   return out;
 }
 
+function catmullRomAxis(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    2 * p1 +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
+}
+
+/**
+ * Resamples a polyline through a C1 Catmull-Rom spline while clamping exact endpoints.
+ */
+function sampleSmoothCurve3D(points, sampleCount) {
+  if (points.length <= 2) {
+    return resamplePolyline3D(points, sampleCount);
+  }
+
+  const out = new Array(sampleCount + 1);
+  const lastIdx = points.length - 1;
+
+  for (let i = 0; i <= sampleCount; i++) {
+    if (i === 0) {
+      out[i] = [...points[0]];
+      continue;
+    }
+    if (i === sampleCount) {
+      out[i] = [...points[lastIdx]];
+      continue;
+    }
+
+    const u = i / sampleCount;
+    const scaled = u * lastIdx;
+    const idx = Math.min(lastIdx - 1, Math.floor(scaled));
+    const t = scaled - idx;
+
+    const p0 = points[Math.max(0, idx - 1)];
+    const p1 = points[idx];
+    const p2 = points[idx + 1];
+    const p3 = points[Math.min(lastIdx, idx + 2)];
+
+    out[i] = [
+      catmullRomAxis(p0[0], p1[0], p2[0], p3[0], t),
+      catmullRomAxis(p0[1], p1[1], p2[1], p3[1], t),
+      catmullRomAxis(p0[2] ?? 0, p1[2] ?? 0, p2[2] ?? 0, p3[2] ?? 0, t)
+    ];
+  }
+
+  return out;
+}
+
 function blendPolylines(polyA, polyB, alpha, sampleCount) {
   const k = clamp01(alpha);
   const count = sampleCount || Math.max(polyA.length, polyB.length) - 1;
@@ -204,9 +256,9 @@ function buildLooseKnotCurve(entry, exit, radius, wraps, wrapDirection) {
   return sanitizePolyline(pts);
 }
 
-function buildLooseChainLoopCurve(frontPoints, radius) {
+function buildLooseChainLoopCurve(frontPoints, radius, spreadFactor = 0.18, archFactor = 3.0) {
   const base3D = frontPoints.map(pt => to3DPoint(pt, 0));
-  const sampled = resamplePolyline3D(base3D, LOOP_RESAMPLE_COUNT);
+  const sampled = sampleSmoothCurve3D(base3D, LOOP_RESAMPLE_COUNT);
 
   let cx = 0;
   let cy = 0;
@@ -217,15 +269,18 @@ function buildLooseChainLoopCurve(frontPoints, radius) {
   cx /= sampled.length;
   cy /= sampled.length;
 
-  const maxArchZ = radius * 3.1;
+  const maxArchZ = radius * archFactor;
   const pts = sampled.map((pt, idx) => {
+    if (idx === 0 || idx === LOOP_RESAMPLE_COUNT) {
+      return [pt[0], pt[1], 0];
+    }
     const s = idx / LOOP_RESAMPLE_COUNT;
     const arch = Math.sin(Math.PI * s);
-    const radialSpread = 1 + 0.22 * arch;
+    const radialSpread = 1 + spreadFactor * arch;
     return [
       cx + (pt[0] - cx) * radialSpread,
       cy + (pt[1] - cy) * radialSpread,
-      idx === 0 || idx === LOOP_RESAMPLE_COUNT ? 0 : arch * maxArchZ
+      arch * maxArchZ
     ];
   });
 
@@ -323,28 +378,22 @@ function buildTighteningSpec(stitchRecord, handedness, context) {
   if (technique === StitchTechnique.LAZY_DAISY) {
     const isTie = Boolean(stitchRecord.st.note && /tie/i.test(stitchRecord.st.note)) || front.length <= 3;
     if (!isTie && front.length > 3) {
-      const looseCurve = buildLooseChainLoopCurve(front, radius);
-      const bellyPin = resolvePinPointFromLoop(front, 0.52);
-      const tipPin = resolvePinPointFromLoop(front, 0.85);
+      const looseCurve = buildLooseChainLoopCurve(front, radius, 0.10, 2.5);
+      const tipPin = resolvePinPointFromLoop(front, 0.86);
       return {
         tightenMode: TightenMode.PHYSICS,
         looseCurve,
-        shrinkTargetRatio: 0.88,
+        shrinkTargetRatio: 0.91,
+        bendCompliance: 0.08,
         frameCount: 12,
-        substeps: 5,
-        iterations: 5,
+        substeps: 6,
+        iterations: 6,
         obstacles: [
-          {
-            kind: ObstacleKind.PIN,
-            start: [bellyPin[0], bellyPin[1], 0],
-            end: [bellyPin[0], bellyPin[1], radius * 4.2],
-            radius: Math.max(0.95, radius * 2.5)
-          },
           {
             kind: ObstacleKind.PIN,
             start: [tipPin[0], tipPin[1], 0],
             end: [tipPin[0], tipPin[1], radius * 4.2],
-            radius: radius * 1.25
+            radius: radius * 1.15
           }
         ],
         settleGravity: 0.006
@@ -471,6 +520,7 @@ export function resolveTutorialStitchTrajectory(stitchRecord, handedness = Hande
       initialPoints: spec.looseCurve,
       radius: stitchRecord.r || 0.3,
       shrinkTargetRatio: spec.shrinkTargetRatio,
+      bendCompliance: spec.bendCompliance,
       frameCount: spec.frameCount,
       substeps: spec.substeps,
       iterations: spec.iterations,

@@ -15,6 +15,7 @@ import {
   RenderStyle,
   THREAD_TEXTURE_SIZE,
   TRANSFER_LINE_COLOR,
+  TRANSFER_LINE_WIDTH_PX,
   ThreadMaterial,
   UvScaleMode
 } from '../constants.js';
@@ -526,9 +527,20 @@ export function createLinenTextures(colorHex, maxAnisotropy) {
   return getClothTextureSet(ClothPreset.DESIGN_DEFAULT, colorHex, maxAnisotropy);
 }
 
+function catmullRomValue(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    2 * p1 +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
+}
+
 /**
  * Renders water-soluble transfer guideline paths onto a transparent CanvasTexture
- * aligned to the fabric's mm bounds.
+ * aligned to the fabric's mm bounds using smooth Catmull-Rom curves.
  */
 export function createTransferOverlayTexture(transferPaths, fabricW, fabricH, maxAnisotropy) {
   const canvas = document.createElement('canvas');
@@ -538,28 +550,46 @@ export function createTransferOverlayTexture(transferPaths, fabricW, fabricH, ma
 
   ctx.clearRect(0, 0, TRANSFER_TEXTURE_SIZE, TRANSFER_TEXTURE_SIZE);
   ctx.strokeStyle = TRANSFER_LINE_COLOR;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = TRANSFER_LINE_WIDTH_PX;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.setLineDash([12, 8]);
+  ctx.setLineDash([]);
 
   const toPx = ([x, y]) => [
     (0.5 + x / fabricW) * TRANSFER_TEXTURE_SIZE,
     (0.5 - y / fabricH) * TRANSFER_TEXTURE_SIZE
   ];
 
+  const subStepsPerSpan = 8;
+
   transferPaths.forEach(path => {
     if (!path || !Array.isArray(path.points) || path.points.length < 2) {
       return;
     }
 
+    const pxPts = path.points.map(toPx);
     ctx.beginPath();
-    const [x0, y0] = toPx(path.points[0]);
-    ctx.moveTo(x0, y0);
+    ctx.moveTo(pxPts[0][0], pxPts[0][1]);
 
-    for (let i = 1; i < path.points.length; i++) {
-      const [px, py] = toPx(path.points[i]);
-      ctx.lineTo(px, py);
+    if (pxPts.length >= 4) {
+      const lastIdx = pxPts.length - 1;
+      for (let i = 0; i < lastIdx; i++) {
+        const p0 = pxPts[Math.max(0, i - 1)];
+        const p1 = pxPts[i];
+        const p2 = pxPts[i + 1];
+        const p3 = pxPts[Math.min(lastIdx, i + 2)];
+        for (let step = 1; step <= subStepsPerSpan; step++) {
+          const t = step / subStepsPerSpan;
+          ctx.lineTo(
+            catmullRomValue(p0[0], p1[0], p2[0], p3[0], t),
+            catmullRomValue(p0[1], p1[1], p2[1], p3[1], t)
+          );
+        }
+      }
+    } else {
+      for (let i = 1; i < pxPts.length; i++) {
+        ctx.lineTo(pxPts[i][0], pxPts[i][1]);
+      }
     }
 
     if (path.closed) {

@@ -194,6 +194,15 @@ export const PlungeMode = Object.freeze({
   FREE: 'free'
 });
 
+export const RenderOrder = Object.freeze({
+  FABRIC: 0,
+  TRANSFER_OVERLAY: 1,
+  GUIDE_LINES: 2,
+  COMPLETED_THREADS: 3,
+  ACTIVE_THREAD: 4,
+  HOLE_MARKERS: 10
+});
+
 export const EmbroideryFormat = Object.freeze({
   DST: 'dst',
   EXP: 'exp',
@@ -409,6 +418,8 @@ export const DEFAULT_STRAND_BUNDLE_COUNT = 3;
 export const ARCH_STITCH_HEIGHT_FACTOR = 0.85;
 export const ARCH_STITCH_PLUNGE_FACTOR = 0.75;
 export const ARCH_STITCH_FLATTEN_RATIO = 0.78;
+export const MULTI_STRAND_PLUNGE_RADIUS_FACTOR = 1.55;
+export const MULTI_STRAND_PLUNGE_MIN_DEPTH_MM = 0.36;
 export const SHADOW_MAP_SIZE = 2048;
 export const MAX_PIXEL_RATIO = 2;
 export const STAGE_BG_COLOR = '#0b0e14';
@@ -428,7 +439,8 @@ export const MAX_CLOTH_OPACITY = 1.0;
 export const CLOTH_HIDE_OPACITY_EPSILON = 0.01;
 export const CLOTH_SHADOW_MIN_OPACITY = 0.15;
 export const CLOTH_PICK_MIN_OPACITY = 0.75;
-export const TRANSFER_LINE_COLOR = 'rgba(56, 114, 178, 0.48)';
+export const TRANSFER_LINE_COLOR = 'rgba(56, 114, 178, 0.44)';
+export const TRANSFER_LINE_WIDTH_PX = 2.6;
 export const GUIDE_PATH_COLOR = '#64748b';
 export const GUIDE_PATH_OPACITY = 0.32;
 

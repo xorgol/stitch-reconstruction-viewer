@@ -20,6 +20,7 @@ import {
   ObstacleKind,
   PlungeMode,
   ReadingMode,
+  RenderOrder,
   StitchTechnique,
   ThreadMaterial,
   ThreadSystem,
@@ -359,4 +360,64 @@ test('CHM Historical Florals blossom study and full motif tutorials build cleanl
     assert.ok(step.techniqueId && step.techniqueId !== StitchTechnique.GENERIC);
     assert.ok(step.note && step.leftHandedNote && step.commonMistake);
   }
+});
+
+test('lazy daisy petal loop stays smooth at apex and aligned with drawn outline', () => {
+  const lazyLesson = getLessonById('drill-lazy-daisy');
+  const flat = flattenStitchGraph(lazyLesson.graph).flatStitches;
+  const petalLoop = flat[0];
+  const solved = resolveTutorialStitchTrajectory(petalLoop, Handedness.RIGHT);
+  const pts = solved.settledPoints;
+
+  assert.equal(pts[0][0], petalLoop.st.front[0][0]);
+  assert.equal(pts[0][1], petalLoop.st.front[0][1]);
+  assert.equal(pts[0][2], 0);
+  const last = pts[pts.length - 1];
+  const origLast = petalLoop.st.front[petalLoop.st.front.length - 1];
+  assert.equal(last[0], origLast[0]);
+  assert.equal(last[1], origLast[1]);
+  assert.equal(last[2], 0);
+
+  // Check consecutive tangent turn smoothness around the entire settled petal arc.
+  for (let i = 1; i < pts.length - 1; i++) {
+    const v1x = pts[i][0] - pts[i - 1][0];
+    const v1y = pts[i][1] - pts[i - 1][1];
+    const v1z = pts[i][2] - pts[i - 1][2];
+    const v2x = pts[i + 1][0] - pts[i][0];
+    const v2y = pts[i + 1][1] - pts[i][1];
+    const v2z = pts[i + 1][2] - pts[i][2];
+    const l1 = Math.hypot(v1x, v1y, v1z);
+    const l2 = Math.hypot(v2x, v2y, v2z);
+    const dot = (v1x * v2x + v1y * v2y + v1z * v2z) / (l1 * l2);
+    assert.ok(dot > 0.35, `Expected smooth petal turn at index ${i}, got dot=${dot}`);
+  }
+
+  const origApex = petalLoop.st.front[Math.floor(petalLoop.st.front.length / 2)];
+  const settledApex = pts[Math.floor(pts.length / 2)];
+  const apexDrift = Math.hypot(settledApex[0] - origApex[0], settledApex[1] - origApex[1]);
+  assert.ok(apexDrift < 1.2, `Expected settled apex near drawn outline, got drift=${apexDrift} mm`);
+});
+
+test('StitchStage precomputes InstancedMesh bounds, disables culling, and enforces RenderOrder', async () => {
+  assert.ok(RenderOrder.FABRIC < RenderOrder.TRANSFER_OVERLAY);
+  assert.ok(RenderOrder.TRANSFER_OVERLAY < RenderOrder.GUIDE_LINES);
+  assert.ok(RenderOrder.GUIDE_LINES < RenderOrder.COMPLETED_THREADS);
+  assert.ok(RenderOrder.COMPLETED_THREADS < RenderOrder.ACTIVE_THREAD);
+  assert.ok(RenderOrder.ACTIVE_THREAD < RenderOrder.HOLE_MARKERS);
+
+  const stageSource = await readRepoText('core/scene/stitch-stage.js');
+  const helperIdx = stageSource.indexOf('function finalizeInstancedStitchMesh(mesh)');
+  assert.ok(helperIdx >= 0, 'Missing finalizeInstancedStitchMesh helper');
+
+  const helperSlice = stageSource.slice(helperIdx, helperIdx + 350);
+  const computeIdx = helperSlice.indexOf('computeBoundingSphere()');
+  const zeroCountIdx = helperSlice.indexOf('mesh.count = 0');
+  const frustumIdx = helperSlice.indexOf('mesh.frustumCulled = false');
+
+  assert.ok(computeIdx >= 0, 'finalizeInstancedStitchMesh must computeBoundingSphere');
+  assert.ok(zeroCountIdx > computeIdx, 'computeBoundingSphere must run before setting mesh.count = 0');
+  assert.ok(frustumIdx >= 0, 'finalizeInstancedStitchMesh must disable frustumCulled');
+
+  assert.ok(stageSource.includes('finalizeInstancedStitchMesh(mesh)'), 'Front InstancedMesh must use finalizeInstancedStitchMesh');
+  assert.ok(stageSource.includes('finalizeInstancedStitchMesh(backMesh)'), 'Back InstancedMesh must use finalizeInstancedStitchMesh');
 });

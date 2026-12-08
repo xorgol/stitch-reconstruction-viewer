@@ -8,9 +8,12 @@ import {
   ARCH_STITCH_FLATTEN_RATIO,
   ARCH_STITCH_HEIGHT_FACTOR,
   ARCH_STITCH_PLUNGE_FACTOR,
+  DEFAULT_FABRIC_THICKNESS_MM,
   DEFAULT_STRAND_BUNDLE_COUNT,
   FabricFace,
   GeometryDetail,
+  MULTI_STRAND_PLUNGE_MIN_DEPTH_MM,
+  MULTI_STRAND_PLUNGE_RADIUS_FACTOR,
   PlungeMode,
   THREAD_TILE_LENGTH_MM,
   THREAD_TWIST_PITCH_MM,
@@ -23,6 +26,9 @@ const FALLBACK_X = new THREE.Vector3(1, 0, 0);
 const SUB_STRAND_RADIUS_RATIO = 0.46;
 const SUB_STRAND_ORBIT_RATIO = 0.48;
 const PLY_RIB_AMPLITUDE = 0.14;
+const PLUNGE_SHOULDER_T = 0.14;
+const PLUNGE_SHOULDER_HEIGHT_SCALE = 0.6;
+const PLUNGE_MIN_SHOULDER_FACTOR = 0.38;
 
 const basisX = new THREE.Vector3();
 const basisY = new THREE.Vector3();
@@ -62,7 +68,12 @@ function buildWorldControlVectors(points3D, radius, plungeMode) {
     return points3D.map(pt => toWorldVec(pt[0], pt[1], pt[2] ?? 0));
   }
 
-  const plungeH = -radius * ARCH_STITCH_PLUNGE_FACTOR;
+  // Bury plunged cut ends well below the cloth top so multi-strand bundles disappear into the weave.
+  const deepPlungeH = -Math.max(
+    MULTI_STRAND_PLUNGE_MIN_DEPTH_MM,
+    DEFAULT_FABRIC_THICKNESS_MM + radius * 0.45,
+    radius * MULTI_STRAND_PLUNGE_RADIUS_FACTOR
+  );
 
   if (points3D.length === 2) {
     const p0 = points3D[0];
@@ -73,11 +84,11 @@ function buildWorldControlVectors(points3D, radius, plungeMode) {
     const crestH = radius * (ARCH_STITCH_HEIGHT_FACTOR + 0.15);
 
     return [
-      toWorldVec(p0[0], p0[1], plungeH),
+      toWorldVec(p0[0], p0[1], deepPlungeH),
       toWorldVec(p0[0] + dx * 0.08, p0[1] + dy * 0.08, liftH),
       toWorldVec(p0[0] + dx * 0.5, p0[1] + dy * 0.5, crestH),
       toWorldVec(p0[0] + dx * 0.92, p0[1] + dy * 0.92, liftH),
-      toWorldVec(p1[0], p1[1], plungeH)
+      toWorldVec(p1[0], p1[1], deepPlungeH)
     ];
   }
 
@@ -85,18 +96,29 @@ function buildWorldControlVectors(points3D, radius, plungeMode) {
   const lastIdx = points3D.length - 1;
   const maxEndLift = radius * 1.15;
 
-  points3D.forEach((pt, idx) => {
+  const p0 = points3D[0];
+  const p1 = points3D[1];
+  vectors.push(toWorldVec(p0[0], p0[1], deepPlungeH));
+  vectors.push(toWorldVec(
+    p0[0] + (p1[0] - p0[0]) * PLUNGE_SHOULDER_T,
+    p0[1] + (p1[1] - p0[1]) * PLUNGE_SHOULDER_T,
+    Math.max(radius * PLUNGE_MIN_SHOULDER_FACTOR, (p1[2] ?? radius * 0.8) * PLUNGE_SHOULDER_HEIGHT_SCALE)
+  ));
+
+  for (let idx = 1; idx < lastIdx; idx++) {
+    const pt = points3D[idx];
     const h = pt[2] != null ? pt[2] : maxEndLift;
-    if (idx === 0) {
-      vectors.push(toWorldVec(pt[0], pt[1], plungeH));
-      vectors.push(toWorldVec(pt[0], pt[1], Math.min(h, maxEndLift)));
-    } else if (idx === lastIdx) {
-      vectors.push(toWorldVec(pt[0], pt[1], Math.min(h, maxEndLift)));
-      vectors.push(toWorldVec(pt[0], pt[1], plungeH));
-    } else {
-      vectors.push(toWorldVec(pt[0], pt[1], h));
-    }
-  });
+    vectors.push(toWorldVec(pt[0], pt[1], h));
+  }
+
+  const pPrev = points3D[lastIdx - 1];
+  const pLast = points3D[lastIdx];
+  vectors.push(toWorldVec(
+    pLast[0] + (pPrev[0] - pLast[0]) * PLUNGE_SHOULDER_T,
+    pLast[1] + (pPrev[1] - pLast[1]) * PLUNGE_SHOULDER_T,
+    Math.max(radius * PLUNGE_MIN_SHOULDER_FACTOR, (pPrev[2] ?? radius * 0.8) * PLUNGE_SHOULDER_HEIGHT_SCALE)
+  ));
+  vectors.push(toWorldVec(pLast[0], pLast[1], deepPlungeH));
 
   return vectors;
 }

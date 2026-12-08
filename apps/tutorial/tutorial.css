@@ -34,7 +34,7 @@
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #059669;
+  background: #047857;
   color: #ffffff;
   flex-shrink: 0;
 }
@@ -45,7 +45,7 @@
 }
 
 .phase-badge--cinch {
-  background: #d97706;
+  background: #b45309;
 }
 
 .phase-scrub-row {
@@ -59,7 +59,7 @@
   gap: 4px;
   font-size: 10.5px;
   font-weight: 500;
-  color: var(--ink-muted);
+  color: #cbd5e1;
   letter-spacing: 0.01em;
 }
 
@@ -72,10 +72,6 @@
 .phase-scrub-labels span.is-active {
   color: #34d399;
   font-weight: 600;
-}
-
-:root[data-theme="light"] .phase-scrub-labels span.is-active {
-  color: #047857;
 }
 
 .phase-scrub-input {
@@ -120,7 +116,7 @@
   flex: 1 1 190px;
   min-height: 48px;
   padding: 0 18px;
-  background: #059669;
+  background: #047857;
   border-color: transparent;
   color: #ffffff;
   font-size: 14px;
@@ -128,7 +124,7 @@
 }
 
 .tutorial-cta:hover {
-  background: #047857;
+  background: #065f46;
 }
 
 .tutorial-options {
@@ -290,8 +286,12 @@
 }
 
 .roadmap-done-badge {
-  color: #10b981;
+  color: #34d399;
   font-weight: 600;
+}
+
+:root[data-theme="light"] .roadmap-done-badge {
+  color: #047857;
 }
 
 @media (max-width: 640px) {
