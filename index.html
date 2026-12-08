@@ -49,6 +49,7 @@
       </button>
 
       <button class="btn" id="themeToggle" type="button" aria-label="Switch to light interface">Light UI</button>
+      <a class="btn btn-nav" href="./tutorial.html">Interactive Tutorial</a>
     </div>
   </header>
 
@@ -205,8 +206,14 @@
     </aside>
   </main>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-  <script src="app.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="./apps/display/display-app.js"></script>
 </body>
 </html>

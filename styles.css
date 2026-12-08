@@ -214,6 +214,19 @@ a:focus-visible,
   border-color: transparent;
 }
 
+.btn-nav {
+  text-decoration: none;
+  border-color: rgba(59, 130, 246, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.btn-nav:hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
 .file-trigger {
   position: relative;
   overflow: hidden;

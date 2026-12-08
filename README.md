@@ -1,14 +1,28 @@
-# Stitch reconstruction viewer
+# Stitch Reconstruction Viewer & Interactive Tutorial
 
-A browser-based 3D viewer that replays historical embroidery one stitch at a time, built as a starting point for expert-guided reconstruction from photographs and photogrammetry.
+A browser-based 3D embroidery platform with two dedicated experiences built on a shared zero-build ES module core:
+
+- **Display & Conservation Viewer (`index.html`)**: Replays historical embroidery stitch by stitch (DST, EXP, PES, PEC, and stitch-graph JSON) with hand/machine reading modes, back-of-work travels, and stitch certainty annotation.
+- **Interactive Embroidery Tutorial (`tutorial.html`)**: A hands-busy follow-along studio for human embroiderers with parametric stitch kinematics (needle emerge, working-thread slack/loop/wrap, plunge, and cinch), numbered entry/exit holes, water-soluble transfer guidelines, auto-macro camera framing, single-stitch looping, and left-handed mirroring.
 
 **Live:** https://xorgol.github.io/stitch-reconstruction-viewer/
 
-## What it does
-- Plays a design back stitch by stitch, with a needle, timeline, steps and back-of-work view.
-- Reads real embroidery files in the browser: **DST, EXP, PES** (and a stitch-graph JSON format).
-- "Hand reading" mode treats alternate needle holes as front and back, approximating hand working.
-- Every stitch carries a certainty level (observed, inferred, hypothesis, not yet reviewed) that an expert can set by clicking it; the result exports as JSON.
+## Architecture
+
+```text
+core/
+  constants.js              # Layer 0: Shared enums, palettes, physical & rendering constants
+  formats/                  # Layer 1: DST/EXP/PES/PEC parsers, graph flattening/mirroring, CHM catalog
+  kinematics/               # Layer 1: Parametric hand-stitch motion & hole-marker evaluator
+  tutorials/                # Layer 1: Core stitch drills + guided Botanical Flower Sprig project
+  materials/                # Layer 2: Procedural PBR linen weave, transfer overlays, thread materials
+  scene/                    # Layer 2: Reusable Three.js r170 StitchStage engine
+apps/
+  display/                  # Layer 3: Display & conservation annotation controller
+  tutorial/                 # Layer 3: Interactive tutorial controller & styles
+tests/
+  core.test.mjs             # Node unit tests for Layer 0 & Layer 1 modules
+```
 
 ## Bundled data
 The five designs in `designs/` come from the Chicago History Museum's free
@@ -21,15 +35,21 @@ modification, distribution, and display are permitted without permission). Any c
 license for the viewer does not extend to `designs/` or the bundled colour tables
 derived from the pack.
 
-The "flower sprig" sample is invented, for illustration only.
+The "flower sprig" sample and tutorial drills are invented, for illustration and instruction.
 
-## Stitch-graph JSON (summary)
-Coordinates in mm on the ground fabric. `threads` maps keys to `{name, color, width, material}`.
-`steps` is the working order; each step has `title`, `technique`, `thread`, `note`, `evidence`
-and `stitches`. Each stitch has `front` (points from where the needle comes up to where it goes
-down; an optional third value is height above the fabric), `certainty`, optional `note`, and
-`start: true` to begin a new thread.
+## Running locally & testing
+Start any static server from the repository root:
 
-## Running locally
-Any static server, e.g. `python3 -m http.server`, then open http://localhost:8000.
-Uses three.js r128 from cdnjs/jsDelivr.
+```bash
+python3 -m http.server 8000
+```
+
+Then open:
+- Display viewer: `http://localhost:8000/index.html`
+- Interactive tutorial: `http://localhost:8000/tutorial.html`
+
+Run the pure core unit tests with Node:
+
+```bash
+node --test tests/core.test.mjs
+```

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Stitch Studio · Interactive Embroidery Tutorial</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./apps/tutorial/tutorial.css">
+</head>
+<body>
+  <a class="skip-link" href="#coachPanel">Skip to coaching guide</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark tutorial-brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="brand-title">Stitch Studio · Interactive Tutorial</h1>
+        <p class="brand-sub">Follow-along 3D hand embroidery lessons</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <select id="lessonSelect" class="design-select" aria-label="Select embroidery lesson"></select>
+      <button class="btn" id="themeToggle" type="button" aria-label="Switch to light interface">Light UI</button>
+      <a class="btn btn-nav" href="./index.html">Display Viewer</a>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="stage-pane" aria-label="Interactive Stitch Stage">
+      <div id="stage" role="region" aria-label="3D embroidery tutorial stage">
+        <div class="stage-loading" id="load">Initializing Stitch Studio…</div>
+
+        <div class="stage-overlay-top">
+          <div class="stage-title-badge">
+            <h2 id="lessonTitle">Embroidery Lesson</h2>
+            <p id="lessonSub">Follow along stitch by stitch · Drag to inspect angle</p>
+          </div>
+
+          <div class="camera-group" role="group" aria-label="Camera angle presets">
+            <button type="button" data-cam="macro_active" id="camAutoFocus" aria-pressed="true">Auto-Focus</button>
+            <button type="button" data-cam="front" aria-pressed="false">Front</button>
+            <button type="button" data-cam="back" aria-pressed="false">Peek Back</button>
+            <button type="button" data-cam="reset" title="Overview framing">Overview</button>
+          </div>
+        </div>
+
+        <div class="phase-cue-pill" id="phaseCue" role="status" aria-live="polite">
+          <span class="phase-badge" id="phaseBadge">1 / 4</span>
+          <span id="phaseText">Bring the needle up through hole 1 from the back.</span>
+        </div>
+      </div>
+
+      <div class="transport tutorial-dock">
+        <div class="step-ticks" id="ticks" role="group" aria-label="Step progress segments"></div>
+
+        <div class="tutorial-primary-controls">
+          <button type="button" class="transport-btn tutorial-btn" id="prevStitch" title="Previous stitch (Left Arrow)" aria-label="Previous stitch">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+            <span>Prev</span>
+          </button>
+
+          <button type="button" class="transport-btn tutorial-btn" id="loopToggle" aria-pressed="true" title="Continuously replay the current stitch">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="17 1 21 5 17 9" />
+              <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+              <polyline points="7 23 3 19 7 15" />
+              <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+            </svg>
+            <span id="loopLabel">Looping</span>
+          </button>
+
+          <button type="button" class="transport-btn tutorial-btn" id="playPause" title="Pause or resume animation (P)">
+            <span id="playPauseLabel">Pause</span>
+          </button>
+
+          <button type="button" class="transport-btn tutorial-cta" id="nextStitchCta" title="Advance to the next stitch (Space or Right Arrow)">
+            <span id="nextCtaLabel">Got It · Next Stitch</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+
+          <span class="stitch-counter" id="stitchCount" aria-live="off">Stitch 1 / 1</span>
+        </div>
+
+        <div class="transport-options tutorial-options">
+          <label for="speedSelect" class="speed-control">
+            <span>Pace</span>
+            <select id="speedSelect">
+              <option value="0.22">0.35× Slow</option>
+              <option value="0.42" selected>0.65× Steady</option>
+              <option value="0.72">1.0× Normal</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="leftHandedToggle"> <span>Left-handed</span></label>
+          <label><input type="checkbox" id="transferToggle" checked> <span>Transfer lines</span></label>
+          <label><input type="checkbox" id="holesToggle" checked> <span>Hole numbers</span></label>
+          <label><input type="checkbox" id="realisticToggle"> <span>Realistic finish</span></label>
+        </div>
+      </div>
+    </section>
+
+    <aside id="coachPanel" class="inspector" tabindex="-1" aria-label="Lesson coaching and checklist">
+      <section class="card coach-card" aria-labelledby="coachStepLabel">
+        <div class="coach-header-row">
+          <h2 class="card-label" id="coachStepLabel">Step 1 of 1</h2>
+          <span class="difficulty-pill" id="difficultyBadge">Beginner</span>
+        </div>
+        <h3 class="step-title" id="stepTitle">—</h3>
+        <p class="step-tech" id="stepTechnique"></p>
+
+        <div class="thread-row">
+          <span class="swatch" id="threadSwatch" aria-hidden="true"></span>
+          <span id="threadMeta"></span>
+        </div>
+
+        <p class="step-note" id="stepCoaching"></p>
+
+        <div class="mistake-callout" id="mistakeCallout" hidden>
+          <strong>Watch out</strong>
+          <p id="mistakeText"></p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="prepHeading">
+        <div class="coach-header-row">
+          <h2 class="card-label" id="prepHeading">Before you start</h2>
+          <span class="prep-summary" id="prepProgressText">0 / 0 ready</span>
+        </div>
+        <dl class="prep-specs" id="prepSpecs"></dl>
+        <ul class="prep-checklist" id="prepChecklist"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="roadmapHeading">
+        <div class="coach-header-row">
+          <h2 class="card-label" id="roadmapHeading">Lesson roadmap</h2>
+          <button type="button" class="link-btn" id="resetProgressBtn">Reset progress</button>
+        </div>
+        <ol class="steps-list" id="roadmapList"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="./apps/tutorial/tutorial-app.js"></script>
+</body>
+</html>
