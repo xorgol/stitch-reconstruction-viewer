@@ -8,11 +8,15 @@ import {
   FabricFace,
   GeometryDetail,
   Handedness,
+  InterlaceMode,
+  KINEMATICS_PLUNGE_END,
   KinematicsPhase,
   MULTI_STRAND_MAX_STITCHES,
+  ObstacleKind,
   PlungeMode,
   ReadingMode,
   StitchTechnique,
+  ThreadSystem,
   UvScaleMode
 } from '../core/constants.js';
 import { BUNDLED_DESIGNS, decodeBase64ToArrayBuffer } from '../core/formats/bundled.js';
@@ -24,7 +28,12 @@ import {
   validateStitchGraph
 } from '../core/formats/graph.js';
 import { parseEmbroideryFile, readEXP, readPEC } from '../core/formats/parsers.js';
-import { evaluateStitchKinematics } from '../core/kinematics/stitch-kinematics.js';
+import { simulateStrandTightening } from '../core/kinematics/strand-physics.js';
+import {
+  computeLessonSettledCurves,
+  evaluateStitchKinematics,
+  resolveTutorialStitchTrajectory
+} from '../core/kinematics/stitch-kinematics.js';
 import { TUTORIAL_LESSONS, getLessonById } from '../core/tutorials/lessons.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -95,22 +104,29 @@ test('validateStitchGraph and illustrative sample pass schema validation', () =>
   assert.throws(() => validateStitchGraph({ threads: {}, steps: [{ stitches: [{ front: [[0, 0]] }] }] }), /at least two points/);
 });
 
-test('mirrorGraphHorizontally mirrors coordinates without mutating input', () => {
-  const lesson = getLessonById('drill-stem');
-  const origX = lesson.graph.steps[0].stitches[0].front[0][0];
+test('mirrorGraphHorizontally mirrors coordinates and formula metadata without mutating input', () => {
+  const lesson = getLessonById('drill-chain-interlace');
+  const origStitch = lesson.graph.steps[0].stitches[0];
+  const origX = origStitch.front[0][0];
+  const origInterlaceX = origStitch.interlacePoint[0];
+  const origFormulaAx = origStitch.formula.a[0];
   const origNote = lesson.graph.steps[0].note;
 
   const mirrored = mirrorGraphHorizontally(lesson.graph);
   validateStitchGraph(mirrored);
 
-  assert.equal(mirrored.steps[0].stitches[0].front[0][0], -origX);
-  assert.equal(lesson.graph.steps[0].stitches[0].front[0][0], origX);
+  const mirStitch = mirrored.steps[0].stitches[0];
+  assert.equal(mirStitch.front[0][0], -origX);
+  assert.equal(mirStitch.interlacePoint[0], -origInterlaceX);
+  assert.equal(mirStitch.formula.a[0], -origFormulaAx);
+  assert.equal(origStitch.front[0][0], origX);
+  assert.equal(origStitch.interlacePoint[0], origInterlaceX);
   assert.equal(lesson.graph.steps[0].note, origNote);
   assert.equal(mirrored.steps[0].note, lesson.graph.steps[0].leftHandedNote);
 });
 
 test('all tutorial lessons validate and flatten cleanly', () => {
-  assert.equal(TUTORIAL_LESSONS.length, 7);
+  assert.equal(TUTORIAL_LESSONS.length, 9);
 
   for (const lesson of TUTORIAL_LESSONS) {
     assert.ok(lesson.id);
@@ -150,18 +166,29 @@ test('evaluateStitchKinematics produces valid finite curves across all phases an
     StitchTechnique.STEM,
     StitchTechnique.SATIN,
     StitchTechnique.LAZY_DAISY,
+    StitchTechnique.CHAIN,
     StitchTechnique.FRENCH_KNOT,
+    StitchTechnique.SEED_KNOT,
     StitchTechnique.COUCHING
   ];
 
   for (const techniqueId of techniques) {
+    const isLoopOrKnot =
+      techniqueId === StitchTechnique.LAZY_DAISY ||
+      techniqueId === StitchTechnique.CHAIN ||
+      techniqueId === StitchTechnique.FRENCH_KNOT ||
+      techniqueId === StitchTechnique.SEED_KNOT;
+
     const stitchRecord = {
       techniqueId,
       r: 0.3,
       st: {
-        front: techniqueId === StitchTechnique.LAZY_DAISY || techniqueId === StitchTechnique.FRENCH_KNOT
+        front: isLoopOrKnot
           ? [[0, 0], [2, 3], [0, 5], [-2, 3], [0.2, 0.1]]
           : [[0, 0], [4, 2]],
+        formula: techniqueId === StitchTechnique.SEED_KNOT
+          ? { a: [0, 0], b: [0.2, 0.1], k: 3, interlaceMode: InterlaceMode.INDEPENDENT, threadSystem: ThreadSystem.STANDARD }
+          : null,
         note: ''
       }
     };
@@ -180,4 +207,80 @@ test('evaluateStitchKinematics produces valid finite curves across all phases an
       });
     }
   }
+});
+
+test('simulateStrandTightening tightens loops cleanly while preserving pins and cord obstacles', () => {
+  const cordRadius = 0.45;
+  const tackRadius = 0.18;
+  const initialArc = [];
+  for (let i = 0; i <= 10; i++) {
+    const s = i / 10;
+    const z = i === 0 || i === 10 ? 0 : Math.sin(Math.PI * s) * 1.4;
+    initialArc.push([0, -1 + 2 * s, z]);
+  }
+
+  const sim = simulateStrandTightening({
+    initialPoints: initialArc,
+    radius: tackRadius,
+    shrinkTargetRatio: 0.82,
+    obstacles: [
+      {
+        kind: ObstacleKind.THREAD,
+        points: [[-2, 0, cordRadius * 0.95], [2, 0, cordRadius * 0.95]],
+        radius: cordRadius
+      }
+    ]
+  });
+
+  assert.ok(sim.metrics.finalLength < sim.metrics.initialLength);
+  assert.deepEqual(sim.settledPoints[0], [0, -1, 0]);
+  assert.deepEqual(sim.settledPoints[sim.settledPoints.length - 1], [0, 1, 0]);
+
+  const midVertex = sim.settledPoints[Math.floor(sim.settledPoints.length / 2)];
+  assert.ok(midVertex[2] > cordRadius * 0.9, `Expected tack crest to clear cord, got z=${midVertex[2]}`);
+});
+
+test('multi-wrap seed knots and chain links maintain volume and continuous plunge-to-cinch transitions', () => {
+  const seedLesson = getLessonById('drill-suzhou-seed');
+  const seedFlat = flattenStitchGraph(seedLesson.graph).flatStitches;
+  const knot3Wrap = seedFlat[2];
+  const knotResolved = resolveTutorialStitchTrajectory(knot3Wrap, Handedness.RIGHT);
+
+  let zMax = -Infinity;
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  knotResolved.settledPoints.forEach(pt => {
+    zMax = Math.max(zMax, pt[2]);
+    xMin = Math.min(xMin, pt[0]);
+    xMax = Math.max(xMax, pt[0]);
+  });
+  assert.ok(zMax > knot3Wrap.r * 1.3, `3-wrap knot height too flat: ${zMax}`);
+  assert.ok(xMax - xMin > knot3Wrap.r * 1.4, `3-wrap knot width collapsed: ${xMax - xMin}`);
+
+  const beforeCinch = evaluateStitchKinematics(knot3Wrap, KINEMATICS_PLUNGE_END - 1e-4, Handedness.RIGHT);
+  const startCinch = evaluateStitchKinematics(knot3Wrap, KINEMATICS_PLUNGE_END + 1e-4, Handedness.RIGHT);
+  assert.equal(beforeCinch.activeThreadPoints.length, startCinch.activeThreadPoints.length);
+  const midIdx = Math.floor(beforeCinch.activeThreadPoints.length / 2);
+  const jumpDist = Math.hypot(
+    beforeCinch.activeThreadPoints[midIdx][0] - startCinch.activeThreadPoints[midIdx][0],
+    beforeCinch.activeThreadPoints[midIdx][1] - startCinch.activeThreadPoints[midIdx][1],
+    beforeCinch.activeThreadPoints[midIdx][2] - startCinch.activeThreadPoints[midIdx][2]
+  );
+  assert.ok(jumpDist < 0.08, `Expected smooth PLUNGE->CINCH continuity, got jump ${jumpDist}`);
+
+  const chainLesson = getLessonById('drill-chain-interlace');
+  const chainFlat = flattenStitchGraph(chainLesson.graph).flatStitches;
+  const chainSolved = computeLessonSettledCurves(chainFlat, Handedness.RIGHT);
+  assert.equal(chainSolved.length, chainFlat.length);
+
+  chainSolved.forEach((entry, idx) => {
+    let minY = Infinity;
+    let maxY = -Infinity;
+    entry.settledPoints.forEach(pt => {
+      minY = Math.min(minY, pt[1]);
+      maxY = Math.max(maxY, pt[1]);
+      assert.ok(Number.isFinite(pt[0]) && Number.isFinite(pt[1]) && Number.isFinite(pt[2]));
+    });
+    assert.ok(maxY - minY > 1.0, `Chain link ${idx} collapsed vertically: ${maxY - minY}`);
+  });
 });

@@ -62,6 +62,16 @@
       <div class="transport tutorial-dock">
         <div class="step-ticks" id="ticks" role="group" aria-label="Step progress segments"></div>
 
+        <div class="phase-scrub-row">
+          <div class="phase-scrub-labels" id="phaseScrubLabels" aria-hidden="true">
+            <span data-phase="emerge">1 Emerge</span>
+            <span data-phase="form">2 Form</span>
+            <span data-phase="plunge">3 Plunge</span>
+            <span data-phase="cinch">4 Cinch</span>
+          </div>
+          <input type="range" id="phaseScrub" class="phase-scrub-input" min="10" max="999" value="10" aria-label="Scrub stitch animation phase">
+        </div>
+
         <div class="tutorial-primary-controls">
           <button type="button" class="transport-btn tutorial-btn" id="prevStitch" title="Previous stitch (Left Arrow)" aria-label="Previous stitch">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -124,6 +134,8 @@
           <span class="swatch" id="threadSwatch" aria-hidden="true"></span>
           <span id="threadMeta"></span>
         </div>
+
+        <div class="formula-pill" id="formulaPill" hidden></div>
 
         <p class="step-note" id="stepCoaching"></p>
 

@@ -5,10 +5,12 @@
 
 import {
   Certainty,
+  InterlaceMode,
   LessonCategory,
   StitchTechnique,
   TUTORIAL_FABRIC_COLOR,
-  ThreadMaterial
+  ThreadMaterial,
+  ThreadSystem
 } from '../constants.js';
 
 const point = (x, y, h) => (
@@ -304,14 +306,37 @@ function buildLazyDaisyDrill() {
     ].map(pt => point(...pt));
 
     transferPaths.push({ points: loopPts });
-    stitches.push({ front: loopPts, certainty: Certainty.OBSERVED, note: `Petal ${i + 1} loop` });
+    const entryA = loopPts[0];
+    const exitB = loopPts[loopPts.length - 1];
+    stitches.push({
+      front: loopPts,
+      certainty: Certainty.OBSERVED,
+      interlacePoint: point(...at(innerR + loopLen - 0.6, 0)),
+      formula: {
+        a: entryA,
+        b: exitB,
+        k: 0,
+        interlaceMode: InterlaceMode.LINKED,
+        threadSystem: ThreadSystem.STANDARD
+      },
+      note: `Petal ${i + 1} loop`
+    });
+    const tieA = point(...at(innerR + loopLen - 0.6, 0));
+    const tieB = point(...at(innerR + loopLen + 1.0, 0));
     stitches.push({
       front: [
-        point(...at(innerR + loopLen - 0.6, 0)),
+        tieA,
         point(...at(innerR + loopLen + 0.15, 0), 0.75),
-        point(...at(innerR + loopLen + 1.0, 0))
+        tieB
       ],
       certainty: Certainty.OBSERVED,
+      formula: {
+        a: tieA,
+        b: tieB,
+        k: 0,
+        interlaceMode: InterlaceMode.INDEPENDENT,
+        threadSystem: ThreadSystem.STANDARD
+      },
       note: `Tie over petal ${i + 1} tip`
     });
   }
@@ -368,13 +393,25 @@ function buildFrenchKnotDrill() {
   ];
 
   const stitches = centers.map(([cx, cy]) => {
-    const pts = [point(cx + 0.4, cy)];
+    const entryA = point(cx + 0.4, cy);
+    const exitB = point(cx + 0.1, cy + 0.35);
+    const pts = [entryA];
     for (let k = 0; k <= 12; k++) {
       const a = (k / 12) * Math.PI * 4;
       pts.push(point(cx + 0.48 * Math.cos(a), cy + 0.48 * Math.sin(a), 0.35 + 0.045 * k));
     }
-    pts.push(point(cx + 0.1, cy + 0.35));
-    return { front: pts, certainty: Certainty.OBSERVED };
+    pts.push(exitB);
+    return {
+      front: pts,
+      certainty: Certainty.OBSERVED,
+      formula: {
+        a: entryA,
+        b: exitB,
+        k: 2,
+        interlaceMode: InterlaceMode.INDEPENDENT,
+        threadSystem: ThreadSystem.STANDARD
+      }
+    };
   });
 
   const transferPaths = centers.map(([cx, cy]) => ({
@@ -648,6 +685,180 @@ function buildFlowerSprigProject() {
   };
 }
 
+function buildChainInterlaceDrill() {
+  const spineCount = 6;
+  const spinePts = [];
+  for (let i = 0; i <= spineCount; i++) {
+    const t = i / spineCount;
+    const x = -15 + t * 30;
+    const y = Math.sin(t * Math.PI) * 3.2;
+    spinePts.push([x, y]);
+  }
+
+  const stitches = [];
+  const loopW = 1.85;
+
+  for (let i = 0; i < spineCount; i++) {
+    const curr = spinePts[i];
+    const next = spinePts[i + 1];
+    const dx = next[0] - curr[0];
+    const dy = next[1] - curr[1];
+    const len = Math.max(0.1, Math.hypot(dx, dy));
+    const dir = [dx / len, dy / len];
+    const ortho = [-dir[1], dir[0]];
+
+    const baseOffset = 0.28;
+    const tipExtend = 0.85;
+    const entryA = point(curr[0] + ortho[0] * baseOffset, curr[1] + ortho[1] * baseOffset);
+    const exitB = point(curr[0] - ortho[0] * baseOffset, curr[1] - ortho[1] * baseOffset);
+    const tipPt = [next[0] + dir[0] * tipExtend, next[1] + dir[1] * tipExtend];
+
+    const loopPts = [
+      entryA,
+      point(curr[0] + dir[0] * len * 0.38 + ortho[0] * loopW, curr[1] + dir[1] * len * 0.38 + ortho[1] * loopW),
+      point(curr[0] + dir[0] * len * 0.85 + ortho[0] * (loopW * 0.82), curr[1] + dir[1] * len * 0.85 + ortho[1] * (loopW * 0.82)),
+      point(tipPt[0], tipPt[1]),
+      point(curr[0] + dir[0] * len * 0.85 - ortho[0] * (loopW * 0.82), curr[1] + dir[1] * len * 0.85 - ortho[1] * (loopW * 0.82)),
+      point(curr[0] + dir[0] * len * 0.38 - ortho[0] * loopW, curr[1] + dir[1] * len * 0.38 - ortho[1] * loopW),
+      exitB
+    ];
+
+    stitches.push({
+      front: loopPts,
+      certainty: Certainty.OBSERVED,
+      interlacePoint: point(next[0], next[1]),
+      formula: {
+        a: entryA,
+        b: exitB,
+        k: 0,
+        interlaceMode: InterlaceMode.LINKED,
+        threadSystem: ThreadSystem.STANDARD
+      },
+      note: `Chain link ${i + 1}`
+    });
+  }
+
+  return {
+    id: 'drill-chain-interlace',
+    category: LessonCategory.DRILL,
+    title: 'Interlaced Chain (Bian Zigu)',
+    subtitle: '6 interlocked silk loops that cinch around the next link',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 10,
+    prep: {
+      fabric: 'Tightly woven silk or evenweave linen (10 × 10 cm)',
+      hoop: '4-inch embroidery hoop',
+      needle: 'Crewel needle size 8',
+      strands: '3 silk floss strands',
+      materials: [
+        { id: 'prep-hoop', label: 'Tension cloth evenly in hoop', detail: 'Interlocked links sit flattest on crisp fabric.' },
+        { id: 'prep-transfer', label: 'Mark a gentle curved spine with 5 mm ticks', detail: 'Equal tick spacing gives uniform chain links.' }
+      ]
+    },
+    graph: {
+      title: 'Drill 7 · Interlaced Chain (Bian Zigu)',
+      subtitle: '6 linked loops · L=1 interlace topology',
+      units: 'mm',
+      fabric: { width: 52, height: 36, color: TUTORIAL_FABRIC_COLOR },
+      transferPaths: [{ points: spinePts.map(pt => point(...pt)) }],
+      threads: {
+        cerulean: { name: 'Silk floss, cerulean', color: '#2d6a8e', width: 0.66, material: ThreadMaterial.SILK, strands: 3 }
+      },
+      steps: [
+        {
+          title: 'Interlocked chain links',
+          technique: 'Chain stitch (Bian Zigu)',
+          techniqueId: StitchTechnique.CHAIN,
+          thread: 'cerulean',
+          note: 'Emerge inside the tip of the previous loop, plunge straight down beside your exit hole, and cinch gently around the next catch point.',
+          leftHandedNote: 'Guide each teardrop loop open with your right thumb as the needle emerges inside its tip for the next link.',
+          commonMistake: 'Pulling too hard flattens the link into a straight bar before the next stitch locks its tip open.',
+          stitches
+        }
+      ]
+    }
+  };
+}
+
+function buildSuzhouSeedKnotDrill() {
+  const specs = [
+    { cx: -6.5, cy: -2.5, k: 2 },
+    { cx: -2.0, cy: 2.0, k: 2 },
+    { cx: 0.5, cy: -2.2, k: 3 },
+    { cx: 4.0, cy: 2.2, k: 3 },
+    { cx: 7.5, cy: -1.0, k: 3 }
+  ];
+
+  const stitches = specs.map(({ cx, cy, k }) => {
+    const entryA = point(cx + 0.36, cy - 0.1);
+    const exitB = point(cx - 0.1, cy + 0.24);
+    const pts = [entryA];
+    const stepCount = k * 6;
+    for (let s = 0; s <= stepCount; s++) {
+      const a = (s / stepCount) * Math.PI * 2 * k;
+      pts.push(point(cx + 0.44 * Math.cos(a), cy + 0.44 * Math.sin(a), 0.32 + (s / stepCount) * (0.28 * k)));
+    }
+    pts.push(exitB);
+
+    return {
+      front: pts,
+      certainty: Certainty.OBSERVED,
+      formula: {
+        a: entryA,
+        b: exitB,
+        k,
+        interlaceMode: InterlaceMode.INDEPENDENT,
+        threadSystem: ThreadSystem.STANDARD
+      }
+    };
+  });
+
+  const transferPaths = specs.map(({ cx, cy }) => ({
+    points: [point(cx - 0.45, cy), point(cx + 0.45, cy)]
+  }));
+
+  return {
+    id: 'drill-suzhou-seed',
+    category: LessonCategory.DRILL,
+    title: 'Suzhou Seed Knot (3 Wraps)',
+    subtitle: 'Compare 2-wrap and 3-wrap coiled silk beads under tension',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 10,
+    prep: {
+      fabric: 'Silk ground or fine evenweave linen',
+      hoop: '4-inch hoop',
+      needle: 'Thin milliner / straw needle size 8',
+      strands: '3 silk floss strands',
+      materials: [
+        { id: 'prep-needle', label: 'Choose a straight-eye needle without a bulge', detail: 'Triple coils tighten cleanly when the eye glides smoothly.' },
+        { id: 'prep-tension', label: 'Anchor wraps against the cloth surface before plunging', detail: 'Prevents uneven loops above the final seed bead.' }
+      ]
+    },
+    graph: {
+      title: 'Drill 8 · Suzhou Seed Knot (Jiezi)',
+      subtitle: '5 dimensional knots · K=2 and K=3 air wraps',
+      units: 'mm',
+      fabric: { width: 42, height: 32, color: TUTORIAL_FABRIC_COLOR },
+      transferPaths,
+      threads: {
+        persimmon: { name: 'Silk floss, persimmon', color: '#c85a32', width: 0.68, material: ThreadMaterial.SILK, strands: 3 }
+      },
+      steps: [
+        {
+          title: 'Multi-wrap seed knots',
+          technique: 'Suzhou seed knot (Jiezi)',
+          techniqueId: StitchTechnique.SEED_KNOT,
+          thread: 'persimmon',
+          note: 'Stitches 1–2 use 2 air wraps (K=2); stitches 3–5 step up to 3 wraps (K=3) to build a taller textured seed bead.',
+          leftHandedNote: 'Keep steady tail tension with your right hand while guiding the needle vertically beside hole 1.',
+          commonMistake: 'Dropping tension before plunging leaves loose wire hoops instead of a stacked 3D silk knot.',
+          stitches
+        }
+      ]
+    }
+  };
+}
+
 export const TUTORIAL_LESSONS = Object.freeze([
   buildRunningDrill(),
   buildBackstitchDrill(),
@@ -655,6 +866,8 @@ export const TUTORIAL_LESSONS = Object.freeze([
   buildSatinDrill(),
   buildLazyDaisyDrill(),
   buildFrenchKnotDrill(),
+  buildChainInterlaceDrill(),
+  buildSuzhouSeedKnotDrill(),
   buildFlowerSprigProject()
 ]);
 

@@ -10,6 +10,7 @@ import {
   CameraMotion,
   CameraView,
   Handedness,
+  KinematicsPhase,
   LessonCategory,
   LoopMode,
   OverlayState,
@@ -32,6 +33,11 @@ const $ = selector => document.querySelector(selector);
 const INITIAL_STITCH_OFFSET = 0.01;
 const LOOP_RESET_EPSILON = 0.995;
 const LOOP_HOLD_T = 0.999;
+const PHASE_SCRUB_SCALE = 1000;
+const ScrubDragState = Object.freeze({
+  IDLE: 'idle',
+  DRAGGING: 'dragging'
+});
 
 const tutorialState = {
   lesson: TUTORIAL_LESSONS[0],
@@ -40,6 +46,7 @@ const tutorialState = {
   localT: INITIAL_STITCH_OFFSET,
   loopPauseRemaining: 0,
   playbackState: PlaybackState.PLAYING,
+  scrubDragState: ScrubDragState.IDLE,
   loopMode: LoopMode.SINGLE_STITCH,
   cameraFollowMode: CameraFollowMode.AUTO_MACRO,
   handedness: Handedness.RIGHT,
@@ -135,8 +142,21 @@ function syncCameraButtons(activeCamId) {
 function updatePhaseCue(snapshot) {
   const badgeEl = $('#phaseBadge');
   const textEl = $('#phaseText');
+  const formulaEl = $('#formulaPill');
+  const scrubEl = $('#phaseScrub');
+  const scrubLabels = document.querySelectorAll('#phaseScrubLabels span[data-phase]');
+
+  if (tutorialState.scrubDragState === ScrubDragState.IDLE && scrubEl) {
+    scrubEl.value = String(Math.round(tutorialState.localT * PHASE_SCRUB_SCALE));
+  }
 
   if (!snapshot || !snapshot.kinematics) {
+    badgeEl.classList.remove('phase-badge--cinch');
+    scrubLabels.forEach(el => el.classList.remove('is-active'));
+    if (formulaEl) {
+      formulaEl.hidden = true;
+    }
+
     if (tutorialState.activeStitchIndex >= stage.flatStitches.length && stage.flatStitches.length > 0) {
       badgeEl.textContent = 'Done';
       textEl.textContent = 'Lesson complete! Switch to Realistic finish or choose the next drill.';
@@ -147,8 +167,26 @@ function updatePhaseCue(snapshot) {
     return;
   }
 
-  badgeEl.textContent = `${snapshot.kinematics.phaseIndex} / 4`;
-  textEl.textContent = snapshot.kinematics.phaseCue;
+  const kin = snapshot.kinematics;
+  const isCinch = kin.phase === KinematicsPhase.CINCH;
+  badgeEl.classList.toggle('phase-badge--cinch', isCinch);
+  badgeEl.textContent = isCinch
+    ? `4 / 4 · Cinch ${Math.round(kin.cinchTension * 100)}%`
+    : `${kin.phaseIndex} / 4`;
+  textEl.textContent = kin.phaseCue;
+
+  scrubLabels.forEach(el => {
+    el.classList.toggle('is-active', el.dataset.phase === kin.phase);
+  });
+
+  if (formulaEl) {
+    if (kin.formulaLabel) {
+      formulaEl.textContent = kin.formulaLabel;
+      formulaEl.hidden = false;
+    } else {
+      formulaEl.hidden = true;
+    }
+  }
 }
 
 function renderCoachingCard(stepIndex) {
@@ -526,6 +564,31 @@ $('#playPause').onclick = () => {
     : PlaybackState.PLAYING;
   syncTransportUi(null);
 };
+
+const phaseScrubEl = $('#phaseScrub');
+if (phaseScrubEl) {
+  phaseScrubEl.addEventListener('pointerdown', () => {
+    tutorialState.scrubDragState = ScrubDragState.DRAGGING;
+  });
+
+  const endScrub = () => {
+    tutorialState.scrubDragState = ScrubDragState.IDLE;
+  };
+  phaseScrubEl.addEventListener('pointerup', endScrub);
+  phaseScrubEl.addEventListener('pointercancel', endScrub);
+  phaseScrubEl.addEventListener('blur', endScrub);
+
+  phaseScrubEl.addEventListener('input', e => {
+    const raw = Number(e.target.value) / PHASE_SCRUB_SCALE;
+    tutorialState.playbackState = PlaybackState.PAUSED;
+    tutorialState.loopPauseRemaining = 0;
+    tutorialState.localT = Math.max(INITIAL_STITCH_OFFSET, Math.min(LOOP_HOLD_T, raw));
+    if (tutorialState.activeStitchIndex >= stage.flatStitches.length && stage.flatStitches.length > 0) {
+      tutorialState.activeStitchIndex = stage.flatStitches.length - 1;
+    }
+    applyStageProgress(SyncMode.FORCE);
+  });
+}
 
 $('#speedSelect').onchange = e => {
   tutorialState.speedStitchesPerSec = +e.target.value;

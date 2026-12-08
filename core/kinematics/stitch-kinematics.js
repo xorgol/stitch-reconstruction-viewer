@@ -1,27 +1,44 @@
 /**
  * Layer 1 (pure JS): Parametric hand-stitch kinematics evaluator for human learners.
  * Computes needle trajectory, working thread slack/loop/wrap curves, hole markers,
- * and phase cues across EMERGE -> FORM -> PLUNGE -> CINCH.
+ * XPBD-tightened cinch physics, and phase cues across EMERGE -> FORM -> PLUNGE -> CINCH.
  */
 
 import {
   Handedness,
   HoleKind,
+  InterlaceMode,
   KINEMATICS_EMERGE_END,
   KINEMATICS_FORM_END,
   KINEMATICS_PLUNGE_END,
   KinematicsPhase,
-  StitchTechnique
+  ObstacleKind,
+  StitchTechnique,
+  ThreadSystem,
+  TightenMode,
+  XPBD_DEFAULT_FRAMES,
+  XPBD_DEFAULT_ITERATIONS,
+  XPBD_DEFAULT_SUBSTEPS
 } from '../constants.js';
+import {
+  sampleTrajectoryAt,
+  sanitizePolyline,
+  simulateStrandTightening
+} from './strand-physics.js';
 
 const WORKING_LIFT_MM = 3.6;
 const NEEDLE_EMERGE_START_H = -4.2;
 const NEEDLE_PLUNGE_END_H = -4.4;
 const SLACK_BOW_SCALE = 0.28;
 const STEM_SIDE_BOW_MM = 1.9;
-const FRENCH_KNOT_WRAPS = 2;
-const FRENCH_KNOT_RADIUS_MM = 0.48;
+const FRENCH_KNOT_DEFAULT_WRAPS = 2;
+const SEED_KNOT_DEFAULT_WRAPS = 3;
 const CURVE_SAMPLE_COUNT = 12;
+const LOOP_RESAMPLE_COUNT = 22;
+const KNOT_SEGMENTS_PER_WRAP = 12;
+const COUCHING_OBSTACLE_RADIUS_MM = 6.0;
+
+const trajectoryCache = new WeakMap();
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, value));
@@ -56,22 +73,6 @@ function to3DPoint(pt, defaultH = 0) {
   return [pt[0], pt[1], pt[2] != null ? pt[2] : defaultH];
 }
 
-function getSeatedCurvePoints(frontPoints, radius) {
-  const lift = radius * 1.15;
-  if (frontPoints.length === 2) {
-    const a = to3DPoint(frontPoints[0], 0);
-    const b = to3DPoint(frontPoints[1], 0);
-    const mid = lerpPoint3(a, b, 0.5);
-    mid[2] = Math.max(mid[2], radius * 0.9);
-    return [a, mid, b];
-  }
-
-  return frontPoints.map((pt, idx) => {
-    const isEnd = idx === 0 || idx === frontPoints.length - 1;
-    return to3DPoint(pt, isEnd ? radius * 0.2 : lift);
-  });
-}
-
 function samplePolylineAt(points, t) {
   if (points.length === 0) return [0, 0, 0];
   if (points.length === 1) return points[0];
@@ -80,6 +81,55 @@ function samplePolylineAt(points, t) {
   const idx = Math.min(points.length - 2, Math.floor(scaled));
   const local = scaled - idx;
   return lerpPoint3(points[idx], points[idx + 1], local);
+}
+
+function resamplePolyline3D(points, count) {
+  const out = new Array(count + 1);
+  for (let i = 0; i <= count; i++) {
+    out[i] = samplePolylineAt(points, i / count);
+  }
+  return out;
+}
+
+function blendPolylines(polyA, polyB, alpha, sampleCount) {
+  const k = clamp01(alpha);
+  const count = sampleCount || Math.max(polyA.length, polyB.length) - 1;
+  const out = new Array(count + 1);
+
+  for (let i = 0; i <= count; i++) {
+    const s = i / count;
+    const pA = samplePolylineAt(polyA, s);
+    const pB = samplePolylineAt(polyB, s);
+    out[i] = lerpPoint3(pA, pB, k);
+  }
+  return out;
+}
+
+/**
+ * Formats Yao et al. (A, B, K, L, P) stitch formula metadata into a concise summary pill.
+ */
+export function formatFormulaLabel(formula) {
+  if (!formula || typeof formula !== 'object') {
+    return null;
+  }
+
+  const k = Number.isFinite(formula.k) ? formula.k : 0;
+  const isLinked = formula.interlaceMode === InterlaceMode.LINKED;
+  const isGilding = formula.threadSystem === ThreadSystem.GILDING;
+
+  const parts = [`K=${k}`];
+  parts.push(isLinked ? 'L=1 Interlaced' : 'L=0');
+  parts.push(isGilding ? 'P=1 Gilding' : 'P=0');
+
+  if (Array.isArray(formula.a) && Array.isArray(formula.b)) {
+    const ax = Number(formula.a[0]).toFixed(1);
+    const ay = Number(formula.a[1]).toFixed(1);
+    const bx = Number(formula.b[0]).toFixed(1);
+    const by = Number(formula.b[1]).toFixed(1);
+    parts.unshift(`A(${ax},${ay})->B(${bx},${by})`);
+  }
+
+  return parts.join(' · ');
 }
 
 function buildSlackArc(entryPt, tipPt, sideOffsetVec, sagBoost = 0) {
@@ -97,6 +147,412 @@ function buildSlackArc(entryPt, tipPt, sideOffsetVec, sagBoost = 0) {
     pts.push(base);
   }
   return pts;
+}
+
+function buildLooseStandardArc(entry, exit, sideVec, radius) {
+  const span = Math.hypot(exit[0] - entry[0], exit[1] - entry[1]);
+  const apexZ = Math.max(radius * 2.2, Math.min(2.0, span * 0.24));
+  const pts = [];
+
+  for (let i = 0; i <= CURVE_SAMPLE_COUNT; i++) {
+    const s = i / CURVE_SAMPLE_COUNT;
+    const base = lerpPoint3(entry, exit, s);
+    const arch = Math.sin(Math.PI * s);
+    base[0] += sideVec[0] * 0.42 * arch;
+    base[1] += sideVec[1] * 0.42 * arch;
+    base[2] = arch * apexZ;
+    pts.push(base);
+  }
+  return pts;
+}
+
+function buildLooseKnotCurve(entry, exit, radius, wraps, wrapDirection) {
+  const cx = (entry[0] + exit[0]) * 0.5;
+  const cy = (entry[1] + exit[1]) * 0.5;
+  const looseRadius = Math.max(radius * 2.5, 0.78);
+  const pitch = radius * 2.15;
+  const baseZ = radius * 1.1;
+  const topZ = baseZ + wraps * pitch;
+  const coilSteps = wraps * KNOT_SEGMENTS_PER_WRAP;
+
+  const pts = [[entry[0], entry[1], 0]];
+
+  // Wind open helical coils up from the cloth face so XPBD contracts them onto the axial tail.
+  for (let i = 0; i <= coilSteps; i++) {
+    const frac = i / coilSteps;
+    const angle = wrapDirection * frac * Math.PI * 2 * wraps;
+    pts.push([
+      cx + Math.cos(angle) * looseRadius,
+      cy + Math.sin(angle) * looseRadius,
+      lerp(baseZ, topZ, frac)
+    ]);
+  }
+
+  // Arch cleanly over the top lip and descend straight down the central core toward hole B.
+  const lipRadius = looseRadius * 0.42;
+  const endAngle = wrapDirection * Math.PI * 2 * wraps;
+  pts.push([
+    cx + Math.cos(endAngle) * lipRadius,
+    cy + Math.sin(endAngle) * lipRadius,
+    topZ + radius * 0.42
+  ]);
+  pts.push([cx, cy, topZ + radius * 0.25]);
+  pts.push([cx, cy, lerp(topZ, baseZ, 0.45)]);
+  pts.push([lerp(cx, exit[0], 0.5), lerp(cy, exit[1], 0.5), radius * 1.05]);
+  pts.push([exit[0], exit[1], 0]);
+
+  return sanitizePolyline(pts);
+}
+
+function buildLooseChainLoopCurve(frontPoints, radius) {
+  const base3D = frontPoints.map(pt => to3DPoint(pt, 0));
+  const sampled = resamplePolyline3D(base3D, LOOP_RESAMPLE_COUNT);
+
+  let cx = 0;
+  let cy = 0;
+  for (const pt of sampled) {
+    cx += pt[0];
+    cy += pt[1];
+  }
+  cx /= sampled.length;
+  cy /= sampled.length;
+
+  const maxArchZ = radius * 3.1;
+  const pts = sampled.map((pt, idx) => {
+    const s = idx / LOOP_RESAMPLE_COUNT;
+    const arch = Math.sin(Math.PI * s);
+    const radialSpread = 1 + 0.22 * arch;
+    return [
+      cx + (pt[0] - cx) * radialSpread,
+      cy + (pt[1] - cy) * radialSpread,
+      idx === 0 || idx === LOOP_RESAMPLE_COUNT ? 0 : arch * maxArchZ
+    ];
+  });
+
+  return sanitizePolyline(pts);
+}
+
+function buildLaidCordDrape(frontPoints, radius) {
+  const lastIdx = frontPoints.length - 1;
+  return frontPoints.map((pt, idx) => {
+    if (idx === 0 || idx === lastIdx) {
+      return [pt[0], pt[1], 0];
+    }
+    return [pt[0], pt[1], pt[2] != null ? pt[2] : radius * 0.95];
+  });
+}
+
+function resolveKnotWraps(stitchRecord) {
+  const formulaK = stitchRecord.st && stitchRecord.st.formula && stitchRecord.st.formula.k;
+  if (typeof formulaK === 'number' && formulaK >= 1) {
+    return Math.round(formulaK);
+  }
+  return stitchRecord.techniqueId === StitchTechnique.SEED_KNOT
+    ? SEED_KNOT_DEFAULT_WRAPS
+    : FRENCH_KNOT_DEFAULT_WRAPS;
+}
+
+function resolvePinPointFromLoop(frontPoints, fracFromBase = 0.8) {
+  const entry = frontPoints[0];
+  const exit = frontPoints[frontPoints.length - 1];
+  const midBase = [(entry[0] + exit[0]) * 0.5, (entry[1] + exit[1]) * 0.5];
+  const apex = frontPoints[Math.floor(frontPoints.length / 2)] || midBase;
+  return [
+    lerp(midBase[0], apex[0], fracFromBase),
+    lerp(midBase[1], apex[1], fracFromBase)
+  ];
+}
+
+function buildTighteningSpec(stitchRecord, handedness, context) {
+  const front = stitchRecord.st.front;
+  const radius = Math.max(0.12, stitchRecord.r || 0.3);
+  const technique = stitchRecord.techniqueId || StitchTechnique.GENERIC;
+  const entry = to3DPoint(front[0], 0);
+  const exit = to3DPoint(front[front.length - 1], 0);
+  const sideSign = handedness === Handedness.LEFT ? -1 : 1;
+
+  if (technique === StitchTechnique.FRENCH_KNOT || technique === StitchTechnique.SEED_KNOT) {
+    const wraps = resolveKnotWraps(stitchRecord);
+    const looseCurve = buildLooseKnotCurve(entry, exit, radius, wraps, sideSign);
+    return {
+      tightenMode: TightenMode.PHYSICS,
+      looseCurve,
+      shrinkTargetRatio: wraps >= 3 ? 0.42 : 0.46,
+      frameCount: 16,
+      substeps: 7,
+      iterations: 7,
+      obstacles: [],
+      settleGravity: 0.003
+    };
+  }
+
+  if (technique === StitchTechnique.CHAIN) {
+    const looseCurve = buildLooseChainLoopCurve(front, radius);
+    const catchPt = stitchRecord.st.interlacePoint ||
+      (context && context.nextStitchEntry) ||
+      resolvePinPointFromLoop(front, 0.82);
+
+    const obstacles = [
+      {
+        kind: ObstacleKind.PIN,
+        start: [catchPt[0], catchPt[1], 0],
+        end: [catchPt[0], catchPt[1], radius * 4.5],
+        radius: radius * 1.18
+      }
+    ];
+    if (context && Array.isArray(context.prevStitchPoints) && context.prevStitchPoints.length >= 2) {
+      obstacles.push({
+        kind: ObstacleKind.THREAD,
+        points: context.prevStitchPoints,
+        radius
+      });
+    }
+
+    return {
+      tightenMode: TightenMode.PHYSICS,
+      looseCurve,
+      shrinkTargetRatio: 0.68,
+      frameCount: XPBD_DEFAULT_FRAMES,
+      substeps: XPBD_DEFAULT_SUBSTEPS,
+      iterations: XPBD_DEFAULT_ITERATIONS,
+      obstacles,
+      settleGravity: 0.005
+    };
+  }
+
+  if (technique === StitchTechnique.LAZY_DAISY) {
+    const isTie = Boolean(stitchRecord.st.note && /tie/i.test(stitchRecord.st.note)) || front.length <= 3;
+    if (!isTie && front.length > 3) {
+      const looseCurve = buildLooseChainLoopCurve(front, radius);
+      const bellyPin = resolvePinPointFromLoop(front, 0.52);
+      const tipPin = resolvePinPointFromLoop(front, 0.85);
+      return {
+        tightenMode: TightenMode.PHYSICS,
+        looseCurve,
+        shrinkTargetRatio: 0.88,
+        frameCount: 12,
+        substeps: 5,
+        iterations: 5,
+        obstacles: [
+          {
+            kind: ObstacleKind.PIN,
+            start: [bellyPin[0], bellyPin[1], 0],
+            end: [bellyPin[0], bellyPin[1], radius * 4.2],
+            radius: Math.max(0.95, radius * 2.5)
+          },
+          {
+            kind: ObstacleKind.PIN,
+            start: [tipPin[0], tipPin[1], 0],
+            end: [tipPin[0], tipPin[1], radius * 4.2],
+            radius: radius * 1.25
+          }
+        ],
+        settleGravity: 0.006
+      };
+    }
+
+    const looseCurve = buildLooseStandardArc(entry, exit, [0, 0], radius);
+    const obstacles = [];
+    if (context && Array.isArray(context.prevStitchPoints) && context.prevStitchPoints.length >= 2) {
+      obstacles.push({
+        kind: ObstacleKind.THREAD,
+        points: context.prevStitchPoints,
+        radius: context.prevRadius || radius
+      });
+    }
+    return {
+      tightenMode: TightenMode.PHYSICS,
+      looseCurve,
+      shrinkTargetRatio: 0.84,
+      frameCount: 10,
+      substeps: 5,
+      iterations: 5,
+      obstacles,
+      settleGravity: 0.005
+    };
+  }
+
+  if (technique === StitchTechnique.COUCHING) {
+    if (front.length > 4) {
+      const draped = buildLaidCordDrape(front, radius);
+      return {
+        tightenMode: TightenMode.STATIC,
+        looseCurve: draped,
+        shrinkTargetRatio: 1,
+        obstacles: []
+      };
+    }
+
+    const looseCurve = buildLooseStandardArc(entry, exit, [0, 0], radius);
+    const obstacles = [];
+    if (context && Array.isArray(context.obstaclePolylines)) {
+      for (const poly of context.obstaclePolylines) {
+        if (poly && Array.isArray(poly.points) && poly.points.length >= 2) {
+          obstacles.push({
+            kind: ObstacleKind.THREAD,
+            points: poly.points,
+            radius: poly.radius || radius
+          });
+        }
+      }
+    }
+    return {
+      tightenMode: TightenMode.PHYSICS,
+      looseCurve,
+      shrinkTargetRatio: 0.82,
+      frameCount: 10,
+      substeps: 5,
+      iterations: 5,
+      obstacles,
+      settleGravity: 0.005
+    };
+  }
+
+  const dx = exit[0] - entry[0];
+  const dy = exit[1] - entry[1];
+  const len = Math.max(Math.hypot(dx, dy), 0.1);
+  const perp = [-dy / len, dx / len];
+  const isStem = technique === StitchTechnique.STEM;
+  const sideVec = isStem
+    ? [perp[0] * STEM_SIDE_BOW_MM * sideSign, perp[1] * STEM_SIDE_BOW_MM * sideSign]
+    : [perp[0] * 0.25 * sideSign, perp[1] * 0.25 * sideSign];
+
+  const looseCurve = buildLooseStandardArc(entry, exit, sideVec, radius);
+  const obstacles = [];
+  if (isStem && context && Array.isArray(context.prevStitchPoints) && context.prevStitchPoints.length >= 2) {
+    obstacles.push({
+      kind: ObstacleKind.THREAD,
+      points: context.prevStitchPoints,
+      radius: context.prevRadius || radius
+    });
+  }
+
+  return {
+    tightenMode: TightenMode.PHYSICS,
+    looseCurve,
+    shrinkTargetRatio: 0.88,
+    frameCount: 10,
+    substeps: 4,
+    iterations: 4,
+    obstacles,
+    settleGravity: 0.005
+  };
+}
+
+/**
+ * Resolves and caches the XPBD-simulated tightening trajectory for a single stitch record.
+ */
+export function resolveTutorialStitchTrajectory(stitchRecord, handedness = Handedness.RIGHT, context = null) {
+  const keyObj = stitchRecord.st;
+  const contextKey = context && context.cacheKey ? context.cacheKey : 'solo';
+  const cacheKey = `${handedness}|${contextKey}`;
+
+  let subMap = trajectoryCache.get(keyObj);
+  if (!subMap) {
+    subMap = new Map();
+    trajectoryCache.set(keyObj, subMap);
+  }
+
+  if (subMap.has(cacheKey)) {
+    return subMap.get(cacheKey);
+  }
+
+  const spec = buildTighteningSpec(stitchRecord, handedness, context);
+  let trajectory;
+
+  if (spec.tightenMode === TightenMode.STATIC) {
+    trajectory = {
+      frames: [spec.looseCurve],
+      settledPoints: spec.looseCurve,
+      metrics: { initialLength: 0, finalLength: 0, contactCount: 0 }
+    };
+  } else {
+    trajectory = simulateStrandTightening({
+      initialPoints: spec.looseCurve,
+      radius: stitchRecord.r || 0.3,
+      shrinkTargetRatio: spec.shrinkTargetRatio,
+      frameCount: spec.frameCount,
+      substeps: spec.substeps,
+      iterations: spec.iterations,
+      obstacles: spec.obstacles,
+      settleGravity: spec.settleGravity
+    });
+  }
+
+  const result = {
+    looseCurve: spec.looseCurve,
+    trajectory,
+    settledPoints: trajectory.settledPoints
+  };
+  subMap.set(cacheKey, result);
+  return result;
+}
+
+function sliceNearbyCordSegments(cordPoints, targetCenter, radiusLimitMm) {
+  const nearby = [];
+  const limitSq = radiusLimitMm * radiusLimitMm;
+
+  for (let i = 0; i < cordPoints.length; i++) {
+    const pt = cordPoints[i];
+    const dx = pt[0] - targetCenter[0];
+    const dy = pt[1] - targetCenter[1];
+    if (dx * dx + dy * dy <= limitSq) {
+      nearby.push(pt);
+    }
+  }
+
+  return nearby.length >= 2 ? nearby : null;
+}
+
+/**
+ * Sequentially pre-solves XPBD settled thread geometry across a lesson's flat stitches
+ * so adjacent stitches (chain links, lazy daisy ties, couching tacks, stem overlaps) collide accurately.
+ */
+export function computeLessonSettledCurves(flatStitches, handedness = Handedness.RIGHT) {
+  const results = new Array(flatStitches.length);
+  const laidCordsByStep = new Map();
+
+  for (let i = 0; i < flatStitches.length; i++) {
+    const item = flatStitches[i];
+    const prev = i > 0 && flatStitches[i - 1].si === item.si ? flatStitches[i - 1] : null;
+    const next = i + 1 < flatStitches.length && flatStitches[i + 1].si === item.si ? flatStitches[i + 1] : null;
+
+    const context = {
+      prevStitchPoints: prev && results[prev.idx] ? results[prev.idx].settledPoints : null,
+      prevRadius: prev ? prev.r : item.r,
+      nextStitchEntry: next ? next.st.front[0] : null,
+      obstaclePolylines: null,
+      cacheKey: `${item.idx}_${handedness}`
+    };
+
+    if (item.techniqueId === StitchTechnique.COUCHING && item.st.front.length <= 4) {
+      const midPt = lerpPoint3(item.st.front[0], item.st.front[item.st.front.length - 1], 0.5);
+      const cords = laidCordsByStep.get(item.si) || [];
+      const localObstacles = [];
+      for (const cord of cords) {
+        const nearbyPts = sliceNearbyCordSegments(cord.points, midPt, COUCHING_OBSTACLE_RADIUS_MM);
+        if (nearbyPts) {
+          localObstacles.push({ points: nearbyPts, radius: cord.radius });
+        }
+      }
+      context.obstaclePolylines = localObstacles;
+    }
+
+    const resolved = resolveTutorialStitchTrajectory(item, handedness, context);
+    results[i] = {
+      ...resolved,
+      context
+    };
+
+    // Track laid cords (long polylines in the current step or step - 1) for couching tack collision.
+    if (item.techniqueId === StitchTechnique.COUCHING && item.st.front.length > 4) {
+      const list = laidCordsByStep.get(item.si) || [];
+      list.push({ points: resolved.settledPoints, radius: item.r });
+      laidCordsByStep.set(item.si, list);
+    }
+  }
+
+  return results;
 }
 
 function resolvePhase(localT) {
@@ -153,32 +609,42 @@ function buildPhaseCue(technique, phase, handedness, stitchMeta) {
     return 'Settle the strands flat without twisting.';
   }
 
+  if (technique === StitchTechnique.CHAIN) {
+    if (phase === KinematicsPhase.EMERGE) return 'Bring the needle up inside the previous chain link (hole 1).';
+    if (phase === KinematicsPhase.FORM) return 'Form a relaxed teardrop loop ahead so the next stitch can emerge inside its tip.';
+    if (phase === KinematicsPhase.PLUNGE) return 'Plunge straight down beside hole 1, leaving the loop open on top.';
+    return 'Cinch gently until the loop hugs the catch point evenly.';
+  }
+
   if (technique === StitchTechnique.LAZY_DAISY) {
     const isTie = stitchMeta && stitchMeta.note && /tie/i.test(stitchMeta.note);
     if (isTie) {
       if (phase === KinematicsPhase.EMERGE) return 'Come up inside the loop tip to catch the petal.';
       if (phase === KinematicsPhase.FORM) return 'Pass over the top edge of the petal loop.';
       if (phase === KinematicsPhase.PLUNGE) return 'Plunge just outside the loop tip to anchor it flat.';
-      return 'Snug the tacking stitch so the loop stays open and rounded.';
+      return 'Snug the tacking stitch over the loop without pinching.';
     }
     if (phase === KinematicsPhase.EMERGE) return 'Bring the needle up at the base of the petal.';
     if (phase === KinematicsPhase.FORM) return 'Loop the thread outward around the petal shape, returning to the base.';
     if (phase === KinematicsPhase.PLUNGE) return 'Go back down right beside your entry hole, leaving a loose loop.';
-    return 'Shape the teardrop petal gently before anchoring its tip.';
+    return 'Shape the teardrop petal gently around the catch tip before anchoring.';
   }
 
-  if (technique === StitchTechnique.FRENCH_KNOT) {
+  if (technique === StitchTechnique.FRENCH_KNOT || technique === StitchTechnique.SEED_KNOT) {
+    const formulaK = stitchMeta && stitchMeta.formula && stitchMeta.formula.k;
+    const wraps = formulaK || (technique === StitchTechnique.SEED_KNOT ? SEED_KNOT_DEFAULT_WRAPS : FRENCH_KNOT_DEFAULT_WRAPS);
+    const wrapWord = wraps === 2 ? 'twice' : `${wraps} times`;
     if (phase === KinematicsPhase.EMERGE) return 'Bring the needle straight up through the knot center.';
-    if (phase === KinematicsPhase.FORM) return 'Wrap the working thread around the needle shaft twice.';
-    if (phase === KinematicsPhase.PLUNGE) return 'Hold wraps taut near the fabric and insert just beside the entry hole.';
-    return 'Pull the needle slowly through the coils until a crisp bead forms.';
+    if (phase === KinematicsPhase.FORM) return `Wrap the working thread ${wrapWord} around the needle shaft.`;
+    if (phase === KinematicsPhase.PLUNGE) return 'Hold wraps steady near the cloth and plunge just beside hole 1.';
+    return `Cinch slowly as the ${wraps} coils lock tightly around the core into a silk bead.`;
   }
 
   if (technique === StitchTechnique.COUCHING) {
     if (phase === KinematicsPhase.EMERGE) return 'Come up on one side of the laid cord or metal thread.';
     if (phase === KinematicsPhase.FORM) return 'Cross cleanly over the laid thread at a 90° angle.';
     if (phase === KinematicsPhase.PLUNGE) return 'Go straight down on the opposite side of the laid thread.';
-    return 'Pull firmly enough to seat the laid thread without pinching.';
+    return 'Pull firmly enough to seat the tack snugly over the laid gold cord.';
   }
 
   if (phase === KinematicsPhase.EMERGE) return 'Bring the needle up through hole 1 from the back.';
@@ -187,12 +653,11 @@ function buildPhaseCue(technique, phase, handedness, stitchMeta) {
   return 'Pull the thread taut against the ground fabric.';
 }
 
-function evaluateStandardStitch(stitchRecord, phaseInfo, handedness) {
+function evaluateStandardStitch(stitchRecord, phaseInfo, handedness, context) {
   const { phase, subT } = phaseInfo;
   const front = stitchRecord.st.front;
   const entry = to3DPoint(front[0], 0);
   const exit = to3DPoint(front[front.length - 1], 0);
-  const seated = getSeatedCurvePoints(front, stitchRecord.r);
 
   const dx = exit[0] - entry[0];
   const dy = exit[1] - entry[1];
@@ -249,17 +714,20 @@ function evaluateStandardStitch(stitchRecord, phaseInfo, handedness) {
     };
   }
 
+  const resolved = resolveTutorialStitchTrajectory(stitchRecord, handedness, context);
+
   if (phase === KinematicsPhase.PLUNGE) {
     const k = smoothstep(subT);
     const tip = [exit[0], exit[1], lerp(WORKING_LIFT_MM * 0.65, NEEDLE_PLUNGE_END_H, k)];
     const axis = normalizeVec3([-dx * 0.15, -dy * 0.15, 1]);
-    const slackAnchor = [exit[0], exit[1], Math.max(0.2, tip[2] + 1.4)];
-    const threadPts = buildSlackArc(
+    const slackAnchor = [exit[0], exit[1], Math.max(0.15, tip[2] + 1.4)];
+    const slackArc = buildSlackArc(
       entry,
       slackAnchor,
-      [sideVec[0] * (1 - 0.6 * k), sideVec[1] * (1 - 0.6 * k)],
-      (1 - k) * 0.6
+      [sideVec[0] * (1 - 0.55 * k), sideVec[1] * (1 - 0.55 * k)],
+      (1 - k) * 0.55
     );
+    const threadPts = blendPolylines(slackArc, resolved.looseCurve, k, CURVE_SAMPLE_COUNT);
     return {
       activeThreadPoints: threadPts,
       needle: { tip, axis, visible: true },
@@ -268,16 +736,7 @@ function evaluateStandardStitch(stitchRecord, phaseInfo, handedness) {
     };
   }
 
-  const k = smoothstep(subT);
-  const looseArc = buildSlackArc(entry, exit, [sideVec[0] * 0.35, sideVec[1] * 0.35], 0.3);
-  const cinchPts = [];
-  for (let i = 0; i <= CURVE_SAMPLE_COUNT; i++) {
-    const s = i / CURVE_SAMPLE_COUNT;
-    const a = samplePolylineAt(looseArc, s);
-    const b = samplePolylineAt(seated, s);
-    cinchPts.push(lerpPoint3(a, b, k));
-  }
-
+  const cinchPts = sampleTrajectoryAt(resolved.trajectory.frames, subT);
   return {
     activeThreadPoints: cinchPts,
     needle: { tip: [exit[0], exit[1], NEEDLE_PLUNGE_END_H], axis: [0, 0, 1], visible: false },
@@ -286,13 +745,14 @@ function evaluateStandardStitch(stitchRecord, phaseInfo, handedness) {
   };
 }
 
-function evaluateLazyDaisyLoop(stitchRecord, phaseInfo, handedness) {
+function evaluateLoopStitch(stitchRecord, phaseInfo, handedness, context) {
   const { phase, subT } = phaseInfo;
   const front = stitchRecord.st.front;
   const entry = to3DPoint(front[0], 0);
   const exit = to3DPoint(front[front.length - 1], 0);
-  const seated = getSeatedCurvePoints(front, stitchRecord.r);
-  const tipApex = seated[Math.floor(seated.length / 2)] || entry;
+  const resolved = resolveTutorialStitchTrajectory(stitchRecord, handedness, context);
+  const looseCurve = resolved.looseCurve;
+  const tipApex = looseCurve[Math.floor(looseCurve.length / 2)] || entry;
   const sideSign = handedness === Handedness.LEFT ? -1 : 1;
 
   const focusPoint = [
@@ -319,13 +779,14 @@ function evaluateLazyDaisyLoop(stitchRecord, phaseInfo, handedness) {
 
   if (phase === KinematicsPhase.FORM) {
     const k = smoothstep(subT);
-    const arcPt = samplePolylineAt(seated, k);
-    const tip = [arcPt[0], arcPt[1], WORKING_LIFT_MM * 0.75 + Math.sin(Math.PI * k) * 1.4];
+    const arcPt = samplePolylineAt(looseCurve, k);
+    const tip = [arcPt[0], arcPt[1], Math.max(arcPt[2] + 0.8, WORKING_LIFT_MM * 0.65)];
     const loopPts = [entry];
-    const steps = Math.max(3, Math.floor(CURVE_SAMPLE_COUNT * k));
+    const steps = Math.max(3, Math.floor(LOOP_RESAMPLE_COUNT * k));
+
     for (let i = 1; i <= steps; i++) {
-      const p = samplePolylineAt(seated, (i / steps) * k);
-      loopPts.push([p[0], p[1], p[2] + Math.sin(Math.PI * (i / steps)) * 1.1]);
+      const p = samplePolylineAt(looseCurve, (i / steps) * k);
+      loopPts.push([p[0], p[1], p[2] + Math.sin(Math.PI * (i / steps)) * 0.65]);
     }
     loopPts.push(tip);
 
@@ -339,24 +800,20 @@ function evaluateLazyDaisyLoop(stitchRecord, phaseInfo, handedness) {
 
   if (phase === KinematicsPhase.PLUNGE) {
     const k = smoothstep(subT);
-    const tip = [exit[0], exit[1], lerp(WORKING_LIFT_MM * 0.7, NEEDLE_PLUNGE_END_H, k)];
-    const liftedSeated = seated.map((pt, idx) => {
-      const s = idx / Math.max(1, seated.length - 1);
-      return [pt[0], pt[1], pt[2] + (1 - k) * Math.sin(Math.PI * s) * 1.0];
+    const tip = [exit[0], exit[1], lerp(WORKING_LIFT_MM * 0.65, NEEDLE_PLUNGE_END_H, k)];
+    const raisedLoop = looseCurve.map((pt, idx) => {
+      const s = idx / Math.max(1, looseCurve.length - 1);
+      return [pt[0], pt[1], pt[2] + (1 - k) * Math.sin(Math.PI * s) * 0.55];
     });
     return {
-      activeThreadPoints: liftedSeated,
+      activeThreadPoints: raisedLoop,
       needle: { tip, axis: [0, 0, 1], visible: true },
       holes,
       focusPoint
     };
   }
 
-  const k = smoothstep(subT);
-  const cinchPts = seated.map((pt, idx) => {
-    const s = idx / Math.max(1, seated.length - 1);
-    return [pt[0], pt[1], pt[2] + (1 - k) * Math.sin(Math.PI * s) * 0.35];
-  });
+  const cinchPts = sampleTrajectoryAt(resolved.trajectory.frames, subT);
   return {
     activeThreadPoints: cinchPts,
     needle: { tip: [exit[0], exit[1], NEEDLE_PLUNGE_END_H], axis: [0, 0, 1], visible: false },
@@ -365,15 +822,22 @@ function evaluateLazyDaisyLoop(stitchRecord, phaseInfo, handedness) {
   };
 }
 
-function evaluateFrenchKnot(stitchRecord, phaseInfo, handedness) {
+function evaluateKnotStitch(stitchRecord, phaseInfo, handedness, context) {
   const { phase, subT } = phaseInfo;
   const front = stitchRecord.st.front;
   const entry = to3DPoint(front[0], 0);
   const exit = to3DPoint(front[front.length - 1], 0);
-  const seated = getSeatedCurvePoints(front, stitchRecord.r);
+  const wraps = resolveKnotWraps(stitchRecord);
   const wrapDirection = handedness === Handedness.LEFT ? -1 : 1;
+  const resolved = resolveTutorialStitchTrajectory(stitchRecord, handedness, context);
 
-  const focusPoint = [entry[0], entry[1], 0.8];
+  const cx = (entry[0] + exit[0]) * 0.5;
+  const cy = (entry[1] + exit[1]) * 0.5;
+  const radius = Math.max(0.12, stitchRecord.r || 0.3);
+  const looseRadius = Math.max(radius * 2.5, 0.78);
+  const pitch = radius * 2.15;
+
+  const focusPoint = [cx, cy, 0.9];
   const holes = [
     { label: '1', kind: HoleKind.UP, point: [entry[0], entry[1]], isActive: phase === KinematicsPhase.EMERGE },
     { label: '2', kind: HoleKind.DOWN, point: [exit[0], exit[1]], isActive: phase === KinematicsPhase.PLUNGE }
@@ -390,27 +854,32 @@ function evaluateFrenchKnot(stitchRecord, phaseInfo, handedness) {
     };
   }
 
-  if (phase === KinematicsPhase.FORM) {
-    const k = smoothstep(subT);
-    const needleBase = [entry[0] + 0.35 * wrapDirection, entry[1] + 0.1, 1.3];
-    const needleAxis = normalizeVec3([0.35 * wrapDirection, 0.15, 0.92]);
-    const wrapCount = Math.max(4, Math.floor(18 * k));
+  const buildFormCoils = progressK => {
+    const totalSteps = wraps * KNOT_SEGMENTS_PER_WRAP;
+    const activeSteps = Math.max(4, Math.floor(totalSteps * progressK));
     const coilPts = [entry];
+    const baseZ = radius * 1.1;
+    const topZ = baseZ + wraps * pitch;
 
-    for (let i = 0; i <= wrapCount; i++) {
-      const s = (i / 18) * k;
-      const angle = wrapDirection * s * Math.PI * 2 * FRENCH_KNOT_WRAPS;
-      const h = 0.65 + s * 1.45;
+    for (let i = 0; i <= activeSteps; i++) {
+      const frac = (i / totalSteps) * progressK;
+      const angle = wrapDirection * frac * Math.PI * 2 * wraps;
       coilPts.push([
-        needleBase[0] + Math.cos(angle) * FRENCH_KNOT_RADIUS_MM,
-        needleBase[1] + Math.sin(angle) * FRENCH_KNOT_RADIUS_MM,
-        h
+        cx + Math.cos(angle) * looseRadius,
+        cy + Math.sin(angle) * looseRadius,
+        lerp(baseZ, topZ, frac)
       ]);
     }
+    return coilPts;
+  };
 
+  if (phase === KinematicsPhase.FORM) {
+    const k = smoothstep(subT);
+    const needleTip = [cx, cy, radius * 0.7];
+    const needleAxis = normalizeVec3([0.22 * wrapDirection, 0.12, 0.96]);
     return {
-      activeThreadPoints: coilPts,
-      needle: { tip: needleBase, axis: needleAxis, visible: true },
+      activeThreadPoints: buildFormCoils(k),
+      needle: { tip: needleTip, axis: needleAxis, visible: true },
       holes,
       focusPoint
     };
@@ -418,29 +887,31 @@ function evaluateFrenchKnot(stitchRecord, phaseInfo, handedness) {
 
   if (phase === KinematicsPhase.PLUNGE) {
     const k = smoothstep(subT);
-    const tip = [exit[0], exit[1], lerp(2.2, NEEDLE_PLUNGE_END_H, k)];
-    const coilPts = [entry];
-    for (let i = 0; i <= 14; i++) {
-      const s = i / 14;
-      const angle = wrapDirection * s * Math.PI * 2 * FRENCH_KNOT_WRAPS;
-      const center = lerpPoint3([entry[0], entry[1], 0.6], [exit[0], exit[1], 0.55], 0.5);
-      coilPts.push([
-        center[0] + Math.cos(angle) * FRENCH_KNOT_RADIUS_MM * (1 - 0.15 * k),
-        center[1] + Math.sin(angle) * FRENCH_KNOT_RADIUS_MM * (1 - 0.15 * k),
-        lerp(0.6 + s * 1.2, 0.3 + s * 0.55, k)
-      ]);
-    }
-    coilPts.push(exit);
+    const topZ = radius * 1.1 + wraps * pitch;
+    const tip = [
+      lerp(cx, exit[0], k),
+      lerp(cy, exit[1], k),
+      lerp(topZ + 0.5, NEEDLE_PLUNGE_END_H, k)
+    ];
+
+    const formEndCoils = buildFormCoils(1);
+    formEndCoils.push([cx, cy, Math.max(radius * 0.8, topZ * (1 - 0.5 * k))]);
+    const threadPts = blendPolylines(
+      formEndCoils,
+      resolved.looseCurve,
+      k,
+      resolved.looseCurve.length - 1
+    );
+
     return {
-      activeThreadPoints: coilPts,
+      activeThreadPoints: threadPts,
       needle: { tip, axis: [0, 0, 1], visible: true },
       holes,
       focusPoint
     };
   }
 
-  const k = smoothstep(subT);
-  const cinchPts = seated.map(pt => [pt[0], pt[1], pt[2] * (1.25 - 0.25 * k)]);
+  const cinchPts = sampleTrajectoryAt(resolved.trajectory.frames, subT);
   return {
     activeThreadPoints: cinchPts,
     needle: { tip: [exit[0], exit[1], NEEDLE_PLUNGE_END_H], axis: [0, 0, 1], visible: false },
@@ -452,22 +923,36 @@ function evaluateFrenchKnot(stitchRecord, phaseInfo, handedness) {
 /**
  * Evaluates the live 3D state of an active hand-embroidery stitch at normalized time `localT` in [0, 1].
  */
-export function evaluateStitchKinematics(stitchRecord, localT, handedness = Handedness.RIGHT) {
+export function evaluateStitchKinematics(
+  stitchRecord,
+  localT,
+  handedness = Handedness.RIGHT,
+  context = null
+) {
   const phaseInfo = resolvePhase(localT);
   const technique = stitchRecord.techniqueId || StitchTechnique.GENERIC;
 
   let motion;
-  if (technique === StitchTechnique.FRENCH_KNOT) {
-    motion = evaluateFrenchKnot(stitchRecord, phaseInfo, handedness);
-  } else if (technique === StitchTechnique.LAZY_DAISY && stitchRecord.st.front.length > 3) {
-    motion = evaluateLazyDaisyLoop(stitchRecord, phaseInfo, handedness);
+  if (technique === StitchTechnique.FRENCH_KNOT || technique === StitchTechnique.SEED_KNOT) {
+    motion = evaluateKnotStitch(stitchRecord, phaseInfo, handedness, context);
+  } else if (
+    technique === StitchTechnique.CHAIN ||
+    (technique === StitchTechnique.LAZY_DAISY && stitchRecord.st.front.length > 3)
+  ) {
+    motion = evaluateLoopStitch(stitchRecord, phaseInfo, handedness, context);
   } else {
-    motion = evaluateStandardStitch(stitchRecord, phaseInfo, handedness);
+    motion = evaluateStandardStitch(stitchRecord, phaseInfo, handedness, context);
   }
+
+  const cinchTension = phaseInfo.phase === KinematicsPhase.CINCH
+    ? smoothstep(phaseInfo.subT)
+    : 0;
 
   return {
     phase: phaseInfo.phase,
     phaseIndex: phaseInfo.phaseIndex,
+    cinchTension,
+    formulaLabel: formatFormulaLabel(stitchRecord.st && stitchRecord.st.formula),
     phaseCue: buildPhaseCue(technique, phaseInfo.phase, handedness, stitchRecord.st),
     activeThreadPoints: motion.activeThreadPoints,
     needle: motion.needle,

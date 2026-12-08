@@ -200,10 +200,23 @@ export function mirrorGraphHorizontally(graph) {
   cloned.steps = cloned.steps.map(step => {
     const mirroredStep = {
       ...step,
-      stitches: step.stitches.map(stitch => ({
-        ...stitch,
-        front: stitch.front.map(mirrorPoint)
-      }))
+      stitches: step.stitches.map(stitch => {
+        const mirroredStitch = {
+          ...stitch,
+          front: stitch.front.map(mirrorPoint)
+        };
+        if (Array.isArray(stitch.interlacePoint)) {
+          mirroredStitch.interlacePoint = mirrorPoint(stitch.interlacePoint);
+        }
+        if (stitch.formula && typeof stitch.formula === 'object') {
+          mirroredStitch.formula = {
+            ...stitch.formula,
+            ...(Array.isArray(stitch.formula.a) ? { a: mirrorPoint(stitch.formula.a) } : {}),
+            ...(Array.isArray(stitch.formula.b) ? { b: mirrorPoint(stitch.formula.b) } : {})
+          };
+        }
+        return mirroredStitch;
+      })
     };
 
     if (step.leftHandedNote) {

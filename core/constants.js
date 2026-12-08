@@ -124,9 +124,31 @@ export const StitchTechnique = Object.freeze({
   STEM: 'stem',
   SATIN: 'satin',
   LAZY_DAISY: 'lazy_daisy',
+  CHAIN: 'chain',
   FRENCH_KNOT: 'french_knot',
+  SEED_KNOT: 'seed_knot',
   COUCHING: 'couching',
   GENERIC: 'generic'
+});
+
+export const InterlaceMode = Object.freeze({
+  INDEPENDENT: 'independent',
+  LINKED: 'linked'
+});
+
+export const ThreadSystem = Object.freeze({
+  STANDARD: 'standard',
+  GILDING: 'gilding'
+});
+
+export const TightenMode = Object.freeze({
+  PHYSICS: 'physics',
+  STATIC: 'static'
+});
+
+export const ObstacleKind = Object.freeze({
+  THREAD: 'thread',
+  PIN: 'pin'
 });
 
 export const KinematicsPhase = Object.freeze({
@@ -217,6 +239,7 @@ export const TARGET_PLAYBACK_SECONDS = 60;
 /* 3D rendering & fiber micro-geometry constants */
 export const TUBE_RADIAL_SEGMENTS = 7;
 export const TUTORIAL_ACTIVE_RADIAL_SEGMENTS = 7;
+export const TUTORIAL_ACTIVE_MAX_TUBULAR_SEGMENTS = 144;
 export const TUBE_INDICES_PER_SEGMENT = TUBE_RADIAL_SEGMENTS * 6;
 export const LINEN_TEXTURE_SIZE = 512;
 export const LINEN_WEAVE_CELLS = 32;
@@ -252,6 +275,19 @@ export const KINEMATICS_EMERGE_END = 0.22;
 export const KINEMATICS_FORM_END = 0.62;
 export const KINEMATICS_PLUNGE_END = 0.84;
 export const TUTORIAL_LOOP_PAUSE_SECONDS = 0.65;
+
+/* XPBD strand tightening physics constants */
+export const XPBD_DEFAULT_FRAMES = 14;
+export const XPBD_DEFAULT_SUBSTEPS = 6;
+export const XPBD_DEFAULT_ITERATIONS = 6;
+export const XPBD_VELOCITY_DAMPING = 0.72;
+export const XPBD_STRETCH_COMPLIANCE = 0.0001;
+export const XPBD_BEND_COMPLIANCE = 0.16;
+export const XPBD_COLLISION_STIFFNESS = 0.85;
+export const XPBD_FABRIC_CLEARANCE_FACTOR = 0.9;
+export const XPBD_END_CLEARANCE_FACTOR = 0.35;
+export const XPBD_MAX_STEP_DISP_FACTOR = 0.45;
+export const XPBD_SELF_COLLISION_ARC_FACTOR = 2.6;
 
 export const DEFAULT_PALETTE = Object.freeze([
   '#3b82f6', '#10b981', '#f59e0b', '#ec4899',

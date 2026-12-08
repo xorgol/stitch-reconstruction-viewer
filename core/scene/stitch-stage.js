@@ -24,6 +24,7 @@ import {
   HIGHLIGHT_EMISSIVE,
   Handedness,
   HighlightState,
+  KinematicsPhase,
   LINEN_REPEAT_MM,
   MACRO_CAMERA_MIN_SPAN_MM,
   MACRO_CAMERA_SPAN_FACTOR,
@@ -42,12 +43,16 @@ import {
   THREAD_TILE_LENGTH_MM,
   THREAD_TWIST_PITCH_MM,
   TRANSLUCENT_FABRIC_OPACITY,
+  TUTORIAL_ACTIVE_MAX_TUBULAR_SEGMENTS,
   TUTORIAL_ACTIVE_RADIAL_SEGMENTS,
   ThreadMaterial,
   UvScaleMode
 } from '../constants.js';
 import { flattenStitchGraph } from '../formats/graph.js';
-import { evaluateStitchKinematics } from '../kinematics/stitch-kinematics.js';
+import {
+  computeLessonSettledCurves,
+  evaluateStitchKinematics
+} from '../kinematics/stitch-kinematics.js';
 import {
   applyThreadMaterialStyle,
   createLinenTextures,
@@ -171,6 +176,7 @@ export class StitchStage {
     this.partialStitch = null;
     this.hiddenActiveStitch = null;
     this.selectedItem = null;
+    this.tutorialPhysicsByIdx = null;
 
     this.visualOptions = {
       focusCurrentStep: true,
@@ -391,6 +397,10 @@ export class StitchStage {
     this.partialStitch = null;
     this.hiddenActiveStitch = null;
     this.selectedItem = null;
+    this.tutorialPhysicsByIdx = this.stageMode === StageMode.TUTORIAL
+      ? computeLessonSettledCurves(flatStitches, this.visualOptions.handedness)
+      : null;
+    this.tutorialPhysicsByIdx = null;
 
     const { fabricW, fabricH, xMin, xMax, yMin, yMax } = bounds;
     const { map: linenMap, normalMap: linenNormal } = createLinenTextures(
@@ -470,7 +480,10 @@ export class StitchStage {
           stepGroup.segmentsByCert[item.cert].push(item);
         } else {
           item.kind = StitchGeometryKind.TUBE;
-          const pts3D = buildSeatedStitchPoints(stitch, flatIndex, totalStitches, item.r);
+          const physicsEntry = this.tutorialPhysicsByIdx ? this.tutorialPhysicsByIdx[flatIndex] : null;
+          const pts3D = physicsEntry && physicsEntry.settledPoints.length >= 2
+            ? physicsEntry.settledPoints
+            : buildSeatedStitchPoints(stitch, flatIndex, totalStitches, item.r);
           const strandCount = resolveStrandBundleCount(item.th);
           const radialSegs = useMultiStrandMeshes ? 6 : 5;
           const built = createMultiStrandThreadGeometry(pts3D, item.r, {
@@ -910,7 +923,13 @@ export class StitchStage {
   }
 
   renderTutorialKinematics(currentItem, frac) {
-    const snapshot = evaluateStitchKinematics(currentItem, frac, this.visualOptions.handedness);
+    const physicsEntry = this.tutorialPhysicsByIdx ? this.tutorialPhysicsByIdx[currentItem.idx] : null;
+    const snapshot = evaluateStitchKinematics(
+      currentItem,
+      frac,
+      this.visualOptions.handedness,
+      physicsEntry ? physicsEntry.context : null
+    );
 
     if (currentItem.kind === StitchGeometryKind.SEGMENT) {
       tmpMatrix.makeScale(0, 0, 0);
@@ -923,15 +942,19 @@ export class StitchStage {
 
     if (snapshot.activeThreadPoints.length >= 2) {
       const strandCount = resolveStrandBundleCount(currentItem.th);
+      const isCinch = snapshot.phase === KinematicsPhase.CINCH;
       const built = createMultiStrandThreadGeometry(
         snapshot.activeThreadPoints,
-        currentItem.r * 1.08,
+        currentItem.r * (isCinch ? 1.0 : 1.06),
         {
           strandCount,
           twistPitchMm: THREAD_TWIST_PITCH_MM,
-          tubularSegments: Math.max(12, Math.min(48, snapshot.activeThreadPoints.length * 3)),
+          tubularSegments: Math.max(
+            14,
+            Math.min(TUTORIAL_ACTIVE_MAX_TUBULAR_SEGMENTS, snapshot.activeThreadPoints.length * 3)
+          ),
           radialSegments: TUTORIAL_ACTIVE_RADIAL_SEGMENTS,
-          plungeMode: PlungeMode.FREE
+          plungeMode: isCinch ? PlungeMode.PLUNGED : PlungeMode.FREE
         }
       );
 
@@ -960,6 +983,13 @@ export class StitchStage {
     }
 
     const showHoles = this.visualOptions.holeMarkerVisibility === OverlayState.VISIBLE;
+    const isCinchPhase = snapshot.phase === KinematicsPhase.CINCH;
+    const tightPairNudge = snapshot.holes.length >= 2
+      && Math.hypot(
+        snapshot.holes[1].point[0] - snapshot.holes[0].point[0],
+        snapshot.holes[1].point[1] - snapshot.holes[0].point[1]
+      ) < 2.2;
+
     this.holeSprites.forEach((sprite, idx) => {
       const hole = snapshot.holes[idx];
       if (!showHoles || !hole) {
@@ -974,9 +1004,19 @@ export class StitchStage {
         sprite.material.needsUpdate = true;
       }
 
-      const scale = hole.isActive ? 2.5 : 1.95;
+      // Shrink idle badges during CINCH and nudge tight pairs apart so micro-knots remain clearly visible.
+      const baseScale = hole.isActive ? 2.1 : (isCinchPhase ? 1.25 : 1.75);
+      const scale = tightPairNudge ? baseScale * 0.72 : baseScale;
+      sprite.material.opacity = isCinchPhase && !hole.isActive ? 0.65 : 1;
       sprite.scale.set(scale, scale, 1);
-      sprite.position.copy(toWorldVec(hole.point[0], hole.point[1], hole.isActive ? 1.55 : 1.2));
+
+      let hx = hole.point[0];
+      let hy = hole.point[1];
+      if (tightPairNudge) {
+        const offsetSign = idx === 0 ? -1 : 1;
+        hx += offsetSign * 0.85;
+      }
+      sprite.position.copy(toWorldVec(hx, hy, hole.isActive ? 1.55 : 1.2));
       sprite.visible = true;
     });
 
